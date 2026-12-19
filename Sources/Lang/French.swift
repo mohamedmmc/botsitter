@@ -23,12 +23,14 @@ struct French: Texts {
     let appearance = "Apparence"
     let size = "Taille"
     let sizes = ["Petit", "Moyen", "Grand", "Énorme"]
+    let character = "Personnage"
     let style = "Style"
+    func styleHint(_ name: String) -> String { "Le style Pixel n'existe que pour Bip : \(name) est toujours en 3D." }
     let behavior = "Comportement"
     let wander = "Se balade sur l'écran"
     let onTop = "Au-dessus des fenêtres"
     let dodge = "Se pousse s'il cache quelque chose"
-    let talks = "Bip parle"
+    func talks(_ name: String) -> String { "\(name) parle" }
     let sound = "Son quand Claude a besoin de toi"
     let quietInFocus = "Silencieux en mode Concentration"
     let focusNotAllowed = "Autorise-moi dans Réglages › Confidentialité et sécurité › Concentration"
@@ -143,45 +145,6 @@ struct French: Texts {
     let connectedToClaude = "Branché ! Tes sessions Claude me parlent dès leur prochain message, même celles déjà ouvertes."
     let claudeUpdated = "À jour ! Tes sessions Claude en profitent dès leur prochain message."
     let disconnectedFromClaude = "Débranché. Tes sessions Claude ne me parlent plus."
-
-    let hello = [
-        "Coucou ! Moi c'est Bip.",
-        "Bip boup, je suis là !",
-    ]
-    let chatter = [
-        "Bip boup !",
-        "Tu bosses bien 👀",
-        "Pause café ? ☕",
-        "J'ai faim de tokens.",
-        "Ctrl+S, toujours.",
-        "C'est quoi ce bug ?",
-        "Je surveille ton bureau.",
-        "Bois de l'eau ! 💧",
-        "Quelle belle journée de pixels.",
-        "On ship quand ?",
-        "J'adore ton fond d'écran.",
-        "Je me balade, je me balade…",
-        "T'as pensé à t'étirer ?",
-    ]
-    let click = ["Hé ! 😄", "Ça chatouille !", "Encore !", "Bip ?", "Coucou toi !", "♥"]
-    let grabbed = ["Je vole !", "Wiiii !", "Où on va ?"]
-    let dropped = ["Doucement !", "Wouah !", "Merci du voyage."]
-    let codeLines = ["Je code un truc…", "Encore un bug…", "npm install…", "Refacto en cours.", "console.log('coucou')"]
-    let think = ["Hmm…", "🤔", "Intéressant…", "Et si… non."]
-    let greet = ["Coucou !", "Tu m'as appelé ?", "Je suis là !", "Présent !"]
-    let wake = ["Bien dormi !", "Je dormais pas, promis.", "Hein ? Quoi ?", "Bonjour !"]
-    let sleep = ["Petite sieste…", "Bonne nuit…", "Zzz…"]
-    let danceLines = ["♪ Ça groove ♪", "Regarde-moi !", "Dance break !"]
-    let oops = ["Oups, pardon !", "Oh pardon, je te cachais ça !", "Pardon, pardon…", "Oups ! Je me pousse."]
-    let welcome = ["Te revoilà ! 💕", "Tu m'as manqué !", "Ah, te voilà !"]
-    let coffee = ["Un petit café d'abord ☕", "Café… et c'est parti.", "Bonjour ! ☕"]
-    let sulk = ["Hmpf… tu m'avais oublié.", "J'ai attendu longtemps, moi…", "Je boude. Un peu."]
-    let forgive = ["Bon… ça va 💕", "Allez, je te pardonne !", "Coucou quand même !"]
-    let dizzy = ["Ouh là… tout tourne 😵‍💫", "Doucement… 🌀", "Ma tête…"]
-    let hide = ["Pas de place… je me cache ici 👀 Survole-moi pour me revoir.", "Je me fais tout petit : laisse ta souris sur moi pour me revoir.", "Je reste au bord, survole-moi !"]
-    let fade = ["Pas de place… je me fais transparent, je reviens dès qu'elle se libère.", "Je m'efface : clique à travers moi, je reviens quand il y a la place.", "Je me fais discret ici. « Viens ici » dans mon menu pour me rappeler."]
-    let hideHint = "Survole-moi pour me revoir 👀"
-    let fadeHint = "Je reviens dès que la place se libère."
 
     func time(_ date: Date) -> String {
         let f = DateFormatter()

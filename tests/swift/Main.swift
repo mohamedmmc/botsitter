@@ -129,9 +129,18 @@ func run(_ c: [String]) -> Any {
             return "ok"
         }
         guard let s = row.subviews.compactMap({ $0 as? NSSegmentedControl }).first else { return "pas de choix" }
+        guard s.isEnabled else { return "grisé" }
         s.selectedSegment = n
         _ = s.sendAction(s.action, to: s.target)
         return "ok"
+    case "choices":             // les rangées de choix du menu : ce qu'elles proposent, et ce qui est choisi
+        return delegate.tMenu().items.compactMap { $0.view as? SegmentRowView }.map { row -> [String: Any] in
+            let s = row.subviews.compactMap { $0 as? NSSegmentedControl }.first!
+            return ["choix": (0..<s.segmentCount).map { s.label(forSegment: $0) ?? "" }, "pris": s.selectedSegment,
+                    "actif": s.isEnabled, "bulle": row.toolTip ?? ""]
+        }
+    case "voice": return bot.tVoice
+    case "saved": return TestDefaults.shared.string(forKey: c[1]) ?? ""
     case "menulive":            // le vrai menu, laissé ouvert : ses lignes à l'ouverture, puis après c[1] secondes
         let menu = delegate.tMenu()
         var seen: [[String]] = []

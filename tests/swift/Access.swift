@@ -23,9 +23,14 @@ extension Bot {
     func tFull(_ app: String?) { fullScreenApp = app }
     func tVideo(_ on: Bool) { video.tSet(on) }
     func tUnseen(_ on: Bool) { setUnseen("essai", on) }
+    /// Tout ce que ce personnage peut dire, par moment.
+    var tVoice: [String: [String]] {
+        Dictionary(uniqueKeysWithValues: Mirror(reflecting: voice).children.map { ($0.label!, $0.value as? [String] ?? [$0.value as! String]) })
+    }
     var tInfo: [String: Any] {
         let v = screen(for: pos).visible
-        return ["act": "\(act)", "x": Double(pos.x), "y": Double(pos.y), "parole": bubble?.text ?? "", "alpha": tAlpha,
+        let b = footprint(pos)
+        return ["act": "\(act)", "perso": hero.rawValue, "style": style.rawValue, "corps": [b.minX, b.minY, b.maxX, b.maxY].map(Double.init), "x": Double(pos.x), "y": Double(pos.y), "parole": bubble?.text ?? "", "alpha": tAlpha,
                 "coin": cornerName, "cache": tHiding, "pastille": tMark != nil, "son": alertSound,
                 "confettis": face3D(CACurrentMediaTime()).confetti, "souris_prise": !window.ignoresMouseEvents,
                 "bornes": [v.minX, v.minY, v.maxX, v.maxY].map(Double.init)]

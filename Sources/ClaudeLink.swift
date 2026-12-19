@@ -721,6 +721,7 @@ final class ClaudeLink {
                 "claude_code": (hook.hooked ? "connecté" : "non connecté") + (self.isAlive ? ", vivant" : "")
                     + (hook.needsUpdate ? ", à mettre à jour (\(pending.joined(separator: ", ")))" : ""),
                 "mode": "\(self.overall)",
+                "personnage": self.bot.hero.rawValue,
                 "bip": "\(self.bot.act)",
                 "emotion": self.bot.feeling?.rawValue ?? "aucune",
                 "son_alerte": self.bot.alertSound,

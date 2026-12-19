@@ -139,6 +139,13 @@ final class Bot: NSObject {
     /// looks, his raised hand, his bubbles and his words stay.
     private(set) var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     private(set) var style: Style = .pixel
+    /// The style picked for Bip, and the character picked: the others are only in 3D (see `setHero`).
+    private(set) var wantedStyle: Style = .pixel
+    private var wantedHero: Hero = .bip
+    /// The character on screen, his size, and his words.
+    var hero: Hero { bip3D?.hero ?? .bip }
+    private var build: Build { hero.build }
+    private var voice: Voice { txt.voice(hero) }
     private var bip3D: Bip3D?
     private var last3D: Double = 0
 
@@ -473,7 +480,7 @@ final class Bot: NSObject {
         window.orderFrontRegardless()
         begun = true
         updateFixedSpace()
-        wave(now, txt.hello.randomElement()!)
+        wave(now, voice.hello.randomElement()!)
         hop(1)
         setTickRate(60)
         watchUnseen()
@@ -536,15 +543,33 @@ final class Bot: NSObject {
 
     func setUnit(_ u: CGFloat) { unit = u; relayout() }
 
-    /// Pixel sprite or real-time 3D (the SceneKit view sits under the bubbles and particles).
+    /// Pixel sprite or real-time 3D (the SceneKit view sits under the bubbles and particles). Another character than
+    /// Bip is always in 3D: the pixels wait for Bip to be back.
     func setStyle(_ s: Style) {
+        wantedStyle = s
+        dressUp()
+    }
+
+    /// Another character takes over, right where he is and in the middle of what he was doing; `hello`: he comes out to
+    /// say hello.
+    func setHero(_ h: Hero, hello: Bool = false) {
+        guard h != wantedHero else { return }
+        wantedHero = h
+        dressUp()
+        guard hello, act != .alert, act != .dragged else { return }
+        fromMenu { wave($0, voice.hello.randomElement()!) }
+    }
+
+    private func dressUp() {
+        let s: Style = wantedHero == .bip ? wantedStyle : .threeD
         // No hanging head down in pixels: out of there, then a look for another way to make room (another edge,
         // or fading in his corner), quietly: he already said sorry.
         if s == .pixel, hiding, (hide?.dir.y ?? 0) > 0 {
             leaveHiding(CACurrentMediaTime(), greet: false)
             requestCheck(Self.pixelSwitch, after: 0.4)
         }
-        if s == .threeD, bip3D == nil, let b = Bip3D() {
+        if s == .threeD, bip3D?.hero != wantedHero, let b = Bip3D(wantedHero) {
+            bip3D?.layer.removeFromSuperlayer()
             view.layer?.insertSublayer(b.layer, at: 0)
             bip3D = b
         } else if s == .pixel, let b = bip3D {
@@ -1002,7 +1027,7 @@ final class Bot: NSObject {
 
     /// What he covers standing at `p` (feet centre): the 3D body with its arms, or the pixel sprite.
     private func footprint(_ p: CGPoint) -> NSRect {
-        NSRect(x: p.x - 7 * unit, y: p.y - 0.6 * unit, width: 14 * unit, height: 10.8 * unit)
+        NSRect(x: p.x - build.half * unit, y: p.y - 0.6 * unit, width: 2 * build.half * unit, height: (10.8 + build.up) * unit)
     }
 
     /// What a look at his screen needs (see `scanned`): where he stands and his own spot, as far as he may move
@@ -1299,8 +1324,8 @@ final class Bot: NSObject {
 
     /// Where he may stand in a corner: wholly on screen, laptop and speech bubble included, with some room.
     private func cornerBounds(_ vf: NSRect) -> (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat) {
-        let u = unit
-        return (vf.minX + 7.5 * u + 12, vf.maxX - 7.5 * u - 12, vf.minY + feetPad + 8, vf.maxY - 10.5 * u - 40)
+        let u = unit, side = (build.half + 0.5 + build.margin) * u + 12
+        return (vf.minX + side, vf.maxX - side, vf.minY + feetPad + 8, vf.maxY - (10.5 + build.up) * u - 40)
     }
 
     /// How far he may move along the edges of his corner when it is covered: a little less than his width.
@@ -1367,14 +1392,14 @@ final class Bot: NSObject {
     }
 
     /// Where he waits (only a hand, or the top of his head, shows) or peeks (an eye or both show).
-    /// Upright his head top is about 9.2 units above his feet and his eyes 4.8 to 6.8; hanging head down,
-    /// his head is at the bottom of the same band and his eyes 0.6 to 2.6 units above it.
+    /// Bip upright, his head top is about 9.2 units above his feet and his eyes 4.8 to 6.8; hanging head down,
+    /// his head is at the bottom of the same band and his eyes 0.6 to 2.6 units above it. (The others: `Build`.)
     private func hidePoint(_ h: Hide, peek: Bool) -> CGPoint {
-        let u = unit
+        let u = unit, b = build
         if h.fades { return h.door }
-        if h.dir.x != 0 { return CGPoint(x: h.edge + h.dir.x * (peek ? 2 : 4.4) * u, y: h.door.y) }
-        if h.dir.y < 0 { return CGPoint(x: h.door.x, y: h.edge - (peek ? 4.6 : 7) * u) }
-        return CGPoint(x: h.door.x, y: h.edge - (peek ? 3 : 0.8) * u)
+        if h.dir.x != 0 { return CGPoint(x: h.edge + h.dir.x * (peek ? b.sides.peek : b.sides.wait) * u, y: h.door.y) }
+        if h.dir.y < 0 { return CGPoint(x: h.door.x, y: h.edge - (peek ? b.bottom.peek : b.bottom.wait) * u) }
+        return CGPoint(x: h.door.x, y: h.edge - (peek ? b.top.peek : b.top.wait) * u)
     }
 
     /// Startled, a look down at what he was covering, a little bow, then off to `p` (see `.oops`), and
@@ -1385,7 +1410,7 @@ final class Bot: NSObject {
         slide = nil
         start(.oops, now, 0.6)
         hop(0.45)
-        say(txt.oops.randomElement()!, 2.2)
+        say(voice.oops.randomElement()!, 2.2)
     }
 
     /// A dash to `p`, there in about 0.4 s however far it is, without making it his new spot.
@@ -1426,10 +1451,10 @@ final class Bot: NSObject {
         peekNext = now + .random(in: 1.4...2.4)
         slideTo(hidePoint(h, peek: false), 0.24, now)
         if !quietHide {
-            say(h.fades ? txt.fade.randomElement()! : txt.hide.randomElement()!, 3.6)
+            say(h.fades ? voice.fade.randomElement()! : voice.hide.randomElement()!, 3.6)
             lastHideHint = now
         } else if now - lastHideHint > 600 {
-            say(h.fades ? txt.fadeHint : txt.hideHint, 2.6)     // without a word, but not without a clue
+            say(h.fades ? voice.fadeHint : voice.hideHint, 2.6)     // without a word, but not without a clue
             lastHideHint = now
         }
         quietHide = false
@@ -1453,10 +1478,10 @@ final class Bot: NSObject {
             // Left hiding for ages while you were there: a little sulk first (turned away), then he forgives.
             sulkDir = mouse.x > h.door.x ? -1 : 1
             feel(.sulk, .idle, now, 2.4)
-            say(txt.sulk.randomElement()!, 2.4)
+            say(voice.sulk.randomElement()!, 2.4)
         } else if greet {
             start(.wave, now, 2)
-            say(txt.greet.randomElement()!, 2.4)
+            say(voice.greet.randomElement()!, 2.4)
             hop(0.5)
         } else {
             start(.idle, now, 0.3)      // then on to wherever he is going
@@ -1646,10 +1671,10 @@ final class Bot: NSObject {
     // MARK: - Layout
 
     /// Bip's own area (sprite or 3D view), at the bottom centre of the window: wide enough for what the 3D draws on
-    /// his right (the key light's shadow, the laptop: `Bip3D.reachRight`), which the largest size used to cut off.
+    /// his right (the key light's shadow, the laptop: `Build.reach`), which the largest size used to cut off.
     private var areaSize: NSSize {
-        let w = max(14 * unit + 40, 250, 2 * (Bip3D.reachRight * 9.6 * unit).rounded(.up))
-        return NSSize(width: (w / 2).rounded() * 2, height: (15.5 * unit + 92).rounded())
+        let w = max(14 * unit + 40, 250, 2 * (build.area * unit).rounded(.up))
+        return NSSize(width: (w / 2).rounded() * 2, height: ((15.5 + build.up) * unit + 92).rounded())
     }
     /// The window also holds the session bubbles beside and above him (transparent, clicks pass through),
     /// taller while the column needs it (see `fitColumn`).
@@ -1670,7 +1695,7 @@ final class Bot: NSObject {
     private var columnShrinkSince: Double?
     private var feetPad: CGFloat { ((style == .threeD ? 2.4 : 1.2) * unit).rounded() }
     private var spriteRect: NSRect {
-        NSRect(x: pos.x - 7 * unit, y: pos.y + jumpH, width: 14 * unit, height: 9 * unit)
+        NSRect(x: pos.x - build.half * unit, y: pos.y + jumpH, width: 2 * build.half * unit, height: (9 + build.up) * unit)
     }
 
     private func relayout() {
@@ -1763,7 +1788,7 @@ final class Bot: NSObject {
 
     /// Where the column of bubbles starts in the window: beside him, but never outside the visible area `vf`.
     private func columnY(_ vf: NSRect, _ below: Bool) -> CGFloat {
-        (below ? min(areaY + feetPad + 9.4 * unit, vf.maxY - window.frame.minY - 6)
+        (below ? min(areaY + feetPad + build.head * unit, vf.maxY - window.frame.minY - 6)
             : max(areaY + feetPad + 4, vf.minY - window.frame.minY + 6)).rounded()
     }
 
@@ -1784,8 +1809,8 @@ final class Bot: NSObject {
     }
 
     private func clamp(_ p: CGPoint, _ vf: NSRect) -> CGPoint {
-        let minX = vf.minX + 7 * unit + 4, maxX = vf.maxX - 7 * unit - 4
-        let minY = vf.minY + feetPad + 2, maxY = vf.maxY - 10 * unit
+        let minX = vf.minX + build.half * unit + 4, maxX = vf.maxX - build.half * unit - 4
+        let minY = vf.minY + feetPad + 2, maxY = vf.maxY - (10 + build.up) * unit
         return CGPoint(x: min(max(p.x, minX), max(minX, maxX)),
                        y: min(max(p.y, minY), max(minY, maxY)))
     }
@@ -1823,7 +1848,7 @@ final class Bot: NSObject {
         // In 3D, the bubbles start past what he draws on their side (`Bip3D.tightSide`), and their column curves
         // in towards his head only as far as that.
         let reach = bip3D?.reach(bubbleSide)
-        let gap = max(7 * unit + 12, (reach ?? 0) + 4)
+        let gap = max(build.half * unit + 12, (reach ?? 0) + 4)
         stack.inwardMax = reach.map { gap - $0 - 2 } ?? .infinity
         stack.anchor = NSPoint(x: (container.bounds.width / 2 + bubbleSide * gap).rounded(), y: columnY(vfa, below))
         // From where the column starts to the edge of the visible area: what it may take on screen.
@@ -2028,6 +2053,8 @@ final class Bot: NSObject {
                            run: deskRun?.k ?? 0, runDir: deskRun?.dir ?? 0, runRate: deskRun?.rate ?? 0,
                            lookUp: lookUp, actTime: CGFloat(now - actStart), hang: hanging ? 1 : 0, mood: mood)
         f.still = dozing
+        f.party = feeling == .party
+        f.calm = reduceMotion
         if let h = hopPrep { f.prep = CGFloat(sin(.pi / 2 * min(1, max(0, 1 - (h.at - now) / Self.prepTime)))) }
         f.impact = landBlow
         landBlow = 0
@@ -2166,7 +2193,7 @@ final class Bot: NSObject {
         coffeeDay = today
         UserDefaults.standard.set(coffeeDay, forKey: "coffeeDay")
         feel(.coffee, .idle, now, 7)
-        sayAmbient(txt.coffee.randomElement()!, 3)
+        sayAmbient(voice.coffee.randomElement()!, 3)
     }
 
     private func yawn(_ now: Double) {
@@ -2314,7 +2341,7 @@ final class Bot: NSObject {
     }
 
     private func cursorSpot() -> CGPoint {
-        clamp(CGPoint(x: mouse.x, y: mouse.y - 11 * unit), screen(for: mouse).visible)
+        clamp(CGPoint(x: mouse.x, y: mouse.y - (11 + build.up) * unit), screen(for: mouse).visible)
     }
 
     private func visitCursor(_ now: Double, run: Bool) {
@@ -2330,31 +2357,31 @@ final class Bot: NSObject {
 
     private func startThink(_ now: Double) {
         start(.think, now, .random(in: 2.5...4))
-        sayAmbient(txt.think.randomElement()!, 2.5)
+        sayAmbient(voice.think.randomElement()!, 2.5)
     }
 
     private func startCode(_ now: Double) {
         start(.code, now, .random(in: 7...14), waits: false)
-        sayAmbient(txt.codeLines.randomElement()!, 3)
+        sayAmbient(voice.codeLines.randomElement()!, 3)
     }
 
     private func startDance(_ now: Double) {
         start(.dance, now, .random(in: 4.5...7.5))
-        if Bool.random() { sayAmbient(txt.danceLines.randomElement()!, 2.5) }
+        if Bool.random() { sayAmbient(voice.danceLines.randomElement()!, 2.5) }
     }
 
     private func startSleep(_ now: Double, long: Bool, auto: Bool = false) {
         start(.sleep, now, long ? 3600 : .random(in: 20...50))
         wakeOnAnyInput = auto
         lastEmit = now
-        sayAmbient(txt.sleep.randomElement()!, 2)
+        sayAmbient(voice.sleep.randomElement()!, 2)
     }
 
     /// A stretch, then on with his day (his morning coffee, if it is due, at the next quiet moment). Your
     /// return after a long absence is welcomed elsewhere (see `cameBack`).
     private func wakeUp(_ now: Double) {
         start(.stretch, now, 1.4)
-        sayAmbient(txt.wake.randomElement()!, 2.5)
+        sayAmbient(voice.wake.randomElement()!, 2.5)
         hop(0.5)
     }
 
@@ -2396,15 +2423,15 @@ final class Bot: NSObject {
             hideWelcomeUntil = now + 2.6        // out for a look, heart eyes, then back in (see `.peek`)
             peekNext = hideWelcomeUntil
             peekCheer = false
-            say(note ?? txt.welcome.randomElement()!, noteTime)
+            say(note ?? voice.welcome.randomElement()!, noteTime)
             did = "caché, réveillé : coup d'œil, yeux en cœur"
         } else if celebrate {
             party(now)
-            say(note ?? txt.welcome.randomElement()!, noteTime)
+            say(note ?? voice.welcome.randomElement()!, noteTime)
             did = "la fête, gardée pour ton retour"
         } else if act == .sleep {
             feel(.hearts, .wave, now, 2.6)
-            say(note ?? txt.welcome.randomElement()!, noteTime)
+            say(note ?? voice.welcome.randomElement()!, noteTime)
             hop(0.7)
             did = "réveillé, yeux en cœur"
         } else if let note, act != .dragged {
@@ -2437,7 +2464,7 @@ final class Bot: NSObject {
     }
 
     private func chatter(_ now: Double) {
-        let text = Double.random(in: 0...1) < 0.2 ? txt.time(Date()) : txt.chatter.randomElement()!
+        let text = Double.random(in: 0...1) < 0.2 ? txt.time(Date()) : voice.chatter.randomElement()!
         if Bool.random() { wave(now, text) } else { start(.idle, now, 3.5); say(text, 3.5) }
     }
 
@@ -2453,7 +2480,7 @@ final class Bot: NSObject {
         }
         target = nil
         if greet {
-            wave(now, txt.greet.randomElement()!)
+            wave(now, voice.greet.randomElement()!)
         } else if aside && hide != nil {
             startHide(now)
         } else {
@@ -2635,7 +2662,7 @@ final class Bot: NSObject {
                 startSleep(now, long: true, auto: true); return
             }
             if now > actEnd {
-                if feeling == .sulk { wave(now, txt.forgive.randomElement()!); return }      // sulked enough
+                if feeling == .sulk { wave(now, voice.forgive.randomElement()!); return }      // sulked enough
                 nextActivity(now)
             }
 
@@ -2701,7 +2728,7 @@ final class Bot: NSObject {
 
     private func emitHeart() {
         let u = unit
-        particles.append(Particle(kind: .heart, x: .random(in: -4 * u...4 * u), y: -8 * u - jumpH,
+        particles.append(Particle(kind: .heart, x: .random(in: -4 * u...4 * u), y: -(8 + build.up) * u - jumpH,
                                   vx: .random(in: -12...12), vy: -50, life: 1.3))
     }
 
@@ -2709,19 +2736,19 @@ final class Bot: NSObject {
         let u = unit
         let big = Bool.random()
         particles.append(Particle(kind: .z(big: big),
-                                  x: 5 * u, y: -8 * u, vx: 10, vy: -22, life: 2.4))
+                                  x: 5 * u, y: -(build.headAsleep - 0.4) * u, vx: 10, vy: -22, life: 2.4))
     }
 
     private func emitNote() {
         let u = unit
         particles.append(Particle(kind: .note(["♪", "♫"].randomElement()!),
-                                  x: .random(in: -6 * u...6 * u), y: -9 * u - jumpH,
+                                  x: .random(in: -6 * u...6 * u), y: -(9 + build.up) * u - jumpH,
                                   vx: .random(in: -15...15), vy: -40, life: 1.5))
     }
 
     private func emitBang() {
         let u = unit
-        particles.append(Particle(kind: .bang, x: .random(in: -2 * u...2 * u), y: -10 * u - jumpH,
+        particles.append(Particle(kind: .bang, x: .random(in: -2 * u...2 * u), y: -(10 + build.up) * u - jumpH,
                                   vx: .random(in: -8...8), vy: -45, life: 1.0))
     }
 
@@ -2761,7 +2788,7 @@ final class Bot: NSObject {
 
         // Where to look: at the pointer by default.
         var tx: CGFloat = 0, ty: CGFloat = 0
-        let mdx = mouse.x - pos.x, mdy = mouse.y - (pos.y + jumpH + 7 * u)
+        let mdx = mouse.x - pos.x, mdy = mouse.y - (pos.y + jumpH + build.eyes * u)
         if hypot(mdx, mdy) < 800 {
             let k = 5 * u + 60
             tx = max(-1, min(1, mdx / k))
@@ -3148,14 +3175,15 @@ final class Bot: NSObject {
     /// head down). Kept on his screen, even when he stands at the edge or peeks from past it: too high, beside him.
     private func headSpeech(_ size: NSSize, lift: CGFloat) -> NSRect {
         let u = unit, cx = (view.bounds.width / 2).rounded(), fp = feetPad + areaY
-        let sitting = (style == .threeD ? 8.4 : 8) * u      // the 3D's head is a little higher than the sprite's
-        var y = hanging ? fp - 6 - size.height : fp + lift + (pose.crouch ? sitting : 9.4 * u) + 6
+        // Sitting, the 3D's head is a little higher than the sprite's.
+        let sitting = style == .pixel ? 8 : act == .sleep ? build.headAsleep : build.headWorking
+        var y = hanging ? fp - 6 - size.height : fp + lift + (pose.crouch ? sitting : build.head) * u + 6
         var x = cx - size.width / 2 - bubbleSide * min(40, size.width / 3)
         let vf = screen(for: anchor).visible, ox = window.frame.minX, top = vf.maxY - window.frame.minY - 4
         if y + size.height > top {
             y = top - size.height
             // Past what the 3D draws on that side: nothing moves under the glass there either.
-            x = cx + bubbleSide * max(7 * u + 8, (bip3D?.reach(bubbleSide) ?? 0) + 4) - (bubbleSide < 0 ? size.width : 0)
+            x = cx + bubbleSide * max(build.half * u + 8, (bip3D?.reach(bubbleSide) ?? 0) + 4) - (bubbleSide < 0 ? size.width : 0)
         }
         x = max(vf.minX - ox + 6, min(x, vf.maxX - ox - 6 - size.width))
         return NSRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
@@ -3181,7 +3209,7 @@ final class Bot: NSObject {
             f.origin.x = max(inner, min(f.minX, outer - s.width)).rounded()
             // Not over him either: in a top corner there is no room above his head.
             let cx = (view.bounds.width / 2).rounded()
-            let body = NSRect(x: cx - 5 * unit, y: feetPad + areaY, width: 10 * unit, height: 8 * unit)
+            let body = NSRect(x: cx - 5 * unit, y: feetPad + areaY, width: 10 * unit, height: (8 + build.up) * unit)
             if clear(f), !body.intersects(f), vf.contains(f) { speechSpot = f; return }
         }
         let y = stack.downward ? stack.anchor.y - stack.reach - 8 - size.height : stack.anchor.y + stack.reach + 8
@@ -3237,7 +3265,7 @@ final class Bot: NSObject {
             slide = nil
             jumpH = 0; jumpV = 0
             start(.dragged, CACurrentMediaTime(), .infinity)
-            say(txt.grabbed.randomElement()!, 2)
+            say(voice.grabbed.randomElement()!, 2)
         }
         if isDragging {
             // Shaken: quick turns back and forth, in either direction.
@@ -3260,7 +3288,7 @@ final class Bot: NSObject {
             }
             if shake >= 4.5 && !dizzyFromDrag {
                 dizzyFromDrag = true
-                say(txt.dizzy.randomElement()!, 2.5)
+                say(voice.dizzy.randomElement()!, 2.5)
             }
             pos = CGPoint(x: m.x + dragOffset.x, y: m.y + dragOffset.y)
             placeWindow()
@@ -3290,11 +3318,11 @@ final class Bot: NSObject {
             if dizzyFromDrag {
                 dizzyFromDrag = false
                 feel(.dizzy, .idle, now, 2.8)      // the world keeps turning a little
-                say(txt.dizzy.randomElement()!, 2.5)
+                say(voice.dizzy.randomElement()!, 2.5)
             } else {
                 start(.idle, now, 1.8)
                 hop(0.6)
-                say(txt.dropped.randomElement()!, 2.2)
+                say(voice.dropped.randomElement()!, 2.2)
             }
         } else if hiding {
             comeOut(now)                    // a click on the bit that shows: out he pops
@@ -3312,7 +3340,7 @@ final class Bot: NSObject {
             if act == .sleep {
                 wakeUp(now)
             } else {
-                wave(now, txt.click.randomElement()!)
+                wave(now, voice.click.randomElement()!)
                 hop(1, prep: true)                  // squashed a moment first, then up
             }
         }
@@ -3408,9 +3436,9 @@ final class Bot: NSObject {
         let now = CACurrentMediaTime()
         guard act != .dragged, !hiding else { return }
         switch name {
-        case "coeur": feel(.hearts, .wave, now, 2.6); say(txt.welcome.randomElement()!, 2.6); hop(0.7)
+        case "coeur": feel(.hearts, .wave, now, 2.6); say(voice.welcome.randomElement()!, 2.6); hop(0.7)
         case "fete": feel(.party, .dance, now, 2.6); hop(0.8)
-        case "vertige": feel(.dizzy, .idle, now, 2.8); say(txt.dizzy.randomElement()!, 2.5)
+        case "vertige": feel(.dizzy, .idle, now, 2.8); say(voice.dizzy.randomElement()!, 2.5)
         case "baille": yawn(now)
         case "cafe": haveCoffee(now)
         // Your return after 20 min away, as when you touch the Mac again (`absence.dernier_retour` in `/state`).
@@ -3420,7 +3448,7 @@ final class Bot: NSObject {
         case "boude":
             sulkDir = mouse.x > pos.x ? -1 : 1
             feel(.sulk, .idle, now, 2.4)
-            say(txt.sulk.randomElement()!, 2.4)
+            say(voice.sulk.randomElement()!, 2.4)
         // Lot animation.
         // A prompt during a feeling: it goes on at most 1.5 s more, its extras fade, then he codes (10 s).
         case "cafe-code": feel(.coffee, .idle, now, 7); testPrompt(after: 1)
@@ -3447,7 +3475,7 @@ final class Bot: NSObject {
         case "coucou": wave(now, nil)
         // At rest, a word over his head for 12 s: what his speech bubble's glass costs (`rendu.couche_3d` says
         // whether the 3D is cut under it).
-        case "parle": start(.idle, now, 12); say(txt.hello.randomElement()!, 12)
+        case "parle": start(.idle, now, 12); say(voice.hello.randomElement()!, 12)
         default: break
         }
     }

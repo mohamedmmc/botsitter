@@ -21,7 +21,7 @@ if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
     exit(0)
 }
 if let i = args.firstIndex(of: "--snapshot3d"), i + 1 < args.count {
-    Bip3D.debugSheet(to: args[i + 1])
+    Bip3D.debugSheet(to: args[i + 1], args.last.flatMap(Hero.init) ?? .bip)
     exit(0)
 }
 if let i = args.firstIndex(of: "--emotions3d"), i + 1 < args.count {

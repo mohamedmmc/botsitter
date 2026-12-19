@@ -73,6 +73,19 @@ Il emménage, se branche à Claude Code et t'explique chaque étape.
   </tr>
 </table>
 
+## 🎭 Choisis ton acolyte
+
+Le même travail, quatre caractères. Fais un clic droit sur lui, puis **Personnage**.
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="docs/images/perso-bip.webp" alt="Bip, un petit bloc orange sur son ordinateur"><br><b>Bip</b><br>Mignon, et gentil avec tout le monde.</td>
+    <td align="center" width="25%"><img src="docs/images/perso-ronin.webp" alt="Ronin, un casque de samouraï cyberpunk qui tranche le code avec son sabre"><br><b>Ronin</b><br>Peu de mots. Un sabre.</td>
+    <td align="center" width="25%"><img src="docs/images/perso-rivet.webp" alt="Rivet, un petit robot jaune à chenilles, du code sur son écran"><br><b>Rivet</b><br>Sorti d'un chantier. T'appelle « chef ».</td>
+    <td align="center" width="25%"><img src="docs/images/perso-omega.webp" alt="Omega, un œil blanc qui flotte et lit une page de lumière"><br><b>Omega</b><br>Voit tout. Juge un peu.</td>
+  </tr>
+</table>
+
 ## ❓ Questions
 
 <details>

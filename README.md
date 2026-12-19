@@ -73,6 +73,19 @@ He moves in, connects to Claude Code and explains every step.
   </tr>
 </table>
 
+## 🎭 Pick your sidekick
+
+Same job, four personalities. Right-click him, then **Character**.
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="docs/images/perso-bip.webp" alt="Bip, a little orange block on his laptop"><br><b>Bip</b><br>Cute, and kind to everyone.</td>
+    <td align="center" width="25%"><img src="docs/images/perso-ronin.webp" alt="Ronin, a cyberpunk samurai helmet slicing code with his blade"><br><b>Ronin</b><br>Few words. A blade.</td>
+    <td align="center" width="25%"><img src="docs/images/perso-rivet.webp" alt="Rivet, a little yellow robot on tracks, code on his screen"><br><b>Rivet</b><br>Off a building site. Calls you boss.</td>
+    <td align="center" width="25%"><img src="docs/images/perso-omega.webp" alt="Omega, a floating white eye reading a page of light"><br><b>Omega</b><br>Sees everything. Judges a little.</td>
+  </tr>
+</table>
+
 ## ❓ Questions
 
 <details>

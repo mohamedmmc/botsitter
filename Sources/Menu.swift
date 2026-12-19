@@ -207,19 +207,20 @@ final class ActionTile: NSView {
 /// so you see Bip change behind it.
 final class SegmentRowView: NSView {
     private let onChange: (Int) -> Void
+    private let title: NSTextField, control: NSSegmentedControl
 
     init(label: String, options: [String], selected: Int, onChange: @escaping (Int) -> Void) {
         self.onChange = onChange
+        title = NSTextField(labelWithString: label)
+        control = NSSegmentedControl(labels: options, trackingMode: .selectOne, target: nil, action: nil)
         super.init(frame: NSRect(x: 0, y: 0, width: MenuKit.width, height: 30))
         autoresizingMask = [.width]
-        let x = MenuKit.inset, labelW: CGFloat = 62
-        let title = NSTextField(labelWithString: label)
+        let x = MenuKit.inset, labelW: CGFloat = 80
         title.font = .menuFont(ofSize: 0)
         title.lineBreakMode = .byTruncatingTail
         title.frame = NSRect(x: x, y: 7, width: labelW, height: 17)
         addSubview(title)
 
-        let control = NSSegmentedControl(labels: options, trackingMode: .selectOne, target: nil, action: nil)
         control.controlSize = .small
         control.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         control.segmentDistribution = .fillEqually
@@ -235,4 +236,12 @@ final class SegmentRowView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     @objc private func changed(_ sender: NSSegmentedControl) { onChange(sender.selectedSegment) }
+
+    /// Shows another choice, without it being picked; not `enabled`, nothing can be, and `hint` says why.
+    func select(_ i: Int, enabled: Bool, hint: String?) {
+        control.selectedSegment = i
+        control.isEnabled = enabled
+        title.textColor = enabled ? .labelColor : .disabledControlTextColor
+        toolTip = hint
+    }
 }

@@ -41,6 +41,9 @@ extension Bot {
 extension BubbleStack {
     var tRows: [String: SessionBubble] { bubbles }
     var tMore: MorePill { overflow }
+    /// La ligne ouverte au-delà de l'arc, quand il est caché.
+    var tLabel: SessionBubble? { labelled == nil ? nil : label }
+    func tBubble(_ n: String) -> SessionBubble? { n == "mot" ? tLabel : bubbles[n] }
 }
 extension SessionBubble {
     func tTarget(_ n: String) -> (NSView, NSRect)? {

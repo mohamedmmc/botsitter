@@ -13,13 +13,13 @@ enum Hero: String, CaseIterable {
         case .bip: return Build()
         case .ronin:
             return Build(head: 12.2, headWorking: 12.2, headAsleep: 10.6, margin: 2, area: 13, reach: (0.75, 0.75), eyes: 7,
-                         sides: (3.2, 0.9), bottom: (10, 4.4), top: (2, 7.6))
+                         sides: (3.2, 0.9), bottom: (10, 4.4), top: (2, 7.6), skull: 4.7, flank: 4.8)
         case .rivet:
             return Build(head: 13, headWorking: 13, headAsleep: 11.2, half: 6.5, reach: (0.82, 0.82), eyes: 9,
-                         sides: (4, 1.4), bottom: (9.6, 5.8), top: (2.8, 6.6))
+                         sides: (4, 1.4), bottom: (9.6, 5.8), top: (2.8, 6.6), skull: 3.6, flank: 6.5)
         case .omega:
             return Build(head: 10.1, headWorking: 10.1, headAsleep: 8.4, half: 5.5, margin: 3.5, reach: (0.66, 0.66), eyes: 6,
-                         sides: (3, 0.6), bottom: (8.4, 3.6), top: (3.2, 8))
+                         sides: (3, 0.6), bottom: (8.4, 3.6), top: (3.2, 8), flank: 5.5)
         }
     }
 }
@@ -46,6 +46,8 @@ struct Build {
     var sides: (wait: CGFloat, peek: CGFloat) = (4.4, 2)
     var bottom: (wait: CGFloat, peek: CGFloat) = (7, 4.6)
     var top: (wait: CGFloat, peek: CGFloat) = (0.8, 3)
+    /// There, what his bubbles gather around (`Perch`): half the width of his head, and how far his hand goes sideways.
+    var skull: CGFloat = 5.2, flank: CGFloat = 7
 
     /// How much higher than Bip he goes.
     var up: CGFloat { head - 9.4 }

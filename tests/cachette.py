@@ -49,7 +49,7 @@ bip('opened'); check('un clic dessus ouvre la session', bip('click', 'card', 'mo
 check('une demande arrive sous la souris : rien ne bouge', r['arc'] and r['rangs'][first]['mode'] == 'orb'); bip.far(); check('la souris partie, la carte s’ouvre', bool(bip.card(first)) and not bip('rows')['arc']); bip.ready(first)
 check('rangée avec « – » : un « ? » dans l’arc', bip('click', 'fold', first) == 'ok' and not bip.far() is None and bool(until(lambda: bip('rows')['arc'], 3))); bip('follow', .5); check('un clic la rouvre', bip('click', 'card', first) == 'ok'); bip.far(); check('en carte', bool(bip.card(first))); bip.ready(first)
 check('clic sur « Refuser »', bip('click', 'deny', first) == 'ok' and 'deny' in p.stdout.read()); bip.far(); check('répondu : l’arc revient', until(lambda: bip('rows')['arc'], 4))
-bip('follow', .5); hook(1, 'Stop', last_assistant_message='Fini.'); T = bip('follow', 1.5); check('une session finit : elle le dit au-delà de l’arc, aucune ne bouge', bip('rows')['mot'].get('id') == sid(1) and max(gaps(T[30:])) < .5 and inside(T)); check('puis se tait', until(lambda: not bip('rows')['mot'], 8))
+bip('follow', .5); hook(1, 'Stop', last_assistant_message='Fini.'); T = bip('follow', 1.5); check('une session finit : elle le dit au-delà de l’arc, aucune ne bouge', bip('rows')['mot'].get('id') == sid(1) and max(gaps([f for f in T if f['t'] > .6])) < .5 and inside(T)); check('puis se tait', until(lambda: not bip('rows')['mot'], 8))
 for i in (3, 4): hook(i, 'SessionEnd')
 hook(1, 'UserPromptSubmit', prompt='a'); bip('back'); bip('follow', 1.5)
 

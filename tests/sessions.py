@@ -76,6 +76,25 @@ check('déverrouillé : la carte est là, ses boutons attendent', bool(r) and no
 check('clic sur « Refuser »', bip('click', 'deny', sid(1)) == 'ok'); check('réponse reçue', 'deny' in p.stdout.read())
 for i in range(4): hook(i, 'SessionEnd')
 
+until(lambda: not bip('rows')['ordre'], 5); story('clic sur une session de l’app Claude : celle-là, pas celle que l’app montrait'); APP = 'com.anthropic.claudefordesktop'
+def desktop(i, name, **more):     # la fiche que l'app Claude garde de cette session
+    d = f'{HOME}/Library/Application Support/Claude/claude-code-sessions/compte/organisation'; os.makedirs(d, exist_ok=True)
+    with open(f'{d}/local_{name}.json', 'w') as f: json.dump(dict(recordKind='ccd', sessionId='local_' + name, cliSessionId=sid(i), cwd='/tmp', **more), f, separators=(',', ':'))
+def opens(i):
+    bip.far(); bip('opened'); r = bip('click', 'card', sid(i)); o = until(lambda: bip('opened'), 3); bip.far(); return o if r == 'ok' else r
+for i in (10, 11, 12): hook(i, 'UserPromptSubmit', app=APP, prompt='a')
+desktop(10, 'aaaa-10', isArchived=False); desktop(11, 'bbbb-11', isArchived=False); desktop(12, 'cccc-12', isArchived=True)
+check('leurs bulles sont là', until(lambda: all(bip.row(sid(i)) for i in (10, 11, 12)), 5)); LINK = 'claude://code/continue?session=local_'
+for i, name in ((10, 'aaaa-10'), (11, 'bbbb-11')): o = opens(i); check(f'au travail : ouvre local_{name}', o == [LINK + name], o)
+hook(10, 'Stop', app=APP, last_assistant_message='Fini.'); time.sleep(.5)
+o = opens(10); check('finie, une autre encore au travail : ouvre la finie', o == [LINK + 'aaaa-10'], o)
+o = opens(12); check('archivée dans l’app : l’app seule', o == [APP + ' -'], o)
+os.remove(f'{HOME}/Library/Application Support/Claude/claude-code-sessions/compte/organisation/local_bbbb-11.json')
+o = opens(11); check('inconnue de l’app : l’app seule', o == [APP + ' -'], o)
+hook(13, 'UserPromptSubmit', app='com.microsoft.VSCode', prompt='a'); desktop(13, 'dddd-13'); until(lambda: bip.row(sid(13)), 5)
+o = opens(13); check('dans une autre app : cette app', o == ['com.microsoft.VSCode -'], o)
+for i in (10, 11, 12, 13): hook(i, 'SessionEnd')
+
 story('app en plein écran'); until(lambda: not bip('rows')['ordre'], 5); bip('full', 'com.essai'); hook(5, 'UserPromptSubmit', prompt='a'); hook(5, 'Stop', last_assistant_message='Fini.'); time.sleep(1); b = bip('bot')
 check('discret : ni parole ni confettis', not b['parole'] and not b['confettis'], b['parole']); bip('full', 0); hook(5, 'SessionEnd')
 

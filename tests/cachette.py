@@ -59,6 +59,27 @@ check('les bulles suivent chacun', max(gaps(T)) <= 1.5, f'{max(gaps(T)):.1f} pt'
 story('souris sur une bulle'); bip('hover', sid(1)); time.sleep(1.2); bip('hover', sid(1)); bip('follow', .6); T = bip('follow', 9); check('rien ne bouge sous la souris', moved(T) < .5, f'{moved(T):.1f} pt en 9 s')
 bip.far(); ins, outs, T = peeks(12); check('la souris partie, les coups d’œil reprennent', bool(ins or outs))
 
+def arrive(x, y, way=(-600, 0)):
+    """La souris lancée vers (x, y) : 600 points en 0,15 s."""
+    t = time.time()
+    while (k := (time.time() - t) / .15) < 1: bip('mouse', x + way[0] * (1 - k), y + way[1] * (1 - k)); time.sleep(.004)
+    bip('mouse', x, y)
+def came(seconds):
+    """En combien de temps il sort, None s'il reste caché."""
+    return next((round(f['t'], 2) for f in bip('follow', seconds) if not f['cache']), None)
+def behind(corner='bas-droite', edge='droite'): bip.far(); bip('back'); bip.settled(); hide(corner, edge); until(lambda: not bip('follow', .05)[-1]['oeil'], 8); b = info(); return b['x'], b['y'] + 22
+
+story('la souris l’appelle, caché')
+for corner, edge in (('bas-droite', 'droite'), ('bas-gauche', 'gauche'), ('bas-droite', 'bas'), ('haut-gauche', 'haut')):
+    x, y = behind(corner, edge); arrive(*{'droite': (X1 - 1, y), 'gauche': (X0, y, (600, 0)), 'bas': (x, Y0 + 1, (0, 500)), 'haut': (x, Y1 - 1, (0, -500))}[edge])
+    t = came(2); check(f'lancée contre le bord {edge} : il sort', t is not None and t <= .5, t)
+x, y = behind(); arrive(info()['corps'][0] - 3, y); t = came(2); check('arrêtée juste à côté de lui : il sort', t is not None and t <= .5, t)
+x, y = behind(); arrive(X1 - 6, y); t = time.time(); t = until(lambda: bip('mouse', X1 - 6, y + 15 * math.sin(30 * (time.time() - t))) and not bip('follow', .02)[-1]['cache'], 2, 0); check('la main bouge encore : il sort', t)
+x, y = behind(); arrive(X1 - 6, y + 300, (0, 1)); arrive(X1 - 6, y - 300, (0, 600)); bip.far(); check('elle ne fait que passer : il reste caché', came(1) is None)
+x, y = behind(); bip('mouse', X1 - 1, y + 300); bip('press', 1); bip('follow', .1); arrive(X1 - 1, y, (0, 300)); t = came(1); bip('press', 0); check('une barre de défilement tirée, puis lâchée : il reste caché', t is None and came(1) is None)
+bip.far(); bip('follow', .2); arrive(X1 - 1, y); check('repartie puis revenue : il sort', came(2) is not None)
+bip('mouse', X1 - 1, y); hide('bas-droite', 'droite'); check('déjà là quand il se cache : il le reste', came(2.5) is None); bip.far(); bip('back'); bip.settled(); hide('bas-droite', 'droite')
+
 story('une demande pendant qu’il est caché'); until(lambda: not bip('follow', .05)[-1]['oeil'], 8); bip('follow', .5); p = ask(1); T = bip('follow', 3)
 B = [(f['t'], f['b'][sid(1)], sid(1) in f['on']) for f in T if sid(1) in f['b']]
 last = max((b[0] for a, b in zip(B, B[1:]) if abs(a[1][0] - b[1][0]) + abs(a[1][1] - b[1][1]) > 2), default=0); lit = next((t for t, _, o in B if o), None)
@@ -80,4 +101,8 @@ p.kill(); hook(2, 'SessionEnd'); until(lambda: not bip.row(sid(2)), 5)
 story('vidéo alors qu’il est déjà caché'); hide('bas-droite', 'droite'); bip('follow', 3); bip('video', 1); check('il disparaît', until(lambda: info()['alpha'] == 0, 3)); T = bip('follow', 8); check('rien ne reparaît pendant 8 s', max(f['alpha'] for f in T) == 0)
 bip('video', 0); check('il revient à sa cachette', until(lambda: info()['alpha'] > .95 and info()['cache'], 4)); ins, outs, T = peeks(14); check('et ses coups d’œil reprennent', bool(ins or outs))
 for i in range(2): hook(i, 'SessionEnd')
+until(lambda: not bip('rows')['ordre'], 5)
+
+story('souris immobile à côté de lui'); x, y = behind(); bip('mouse', info()['corps'][0] - 28, y); T = bip('follow', 9)
+check('il jette un œil sous elle et rentre : elle ne l’appelait pas', any(f['oeil'] for f in T) and all(f['cache'] for f in T))
 finish(bip)

@@ -38,10 +38,20 @@ func event(_ t: NSEvent.EventType, _ p: NSPoint, _ w: NSWindow) -> NSEvent {
 func click(_ v: NSView, _ r: NSRect) -> String {
     guard let w = v.window else { return "pas de fenêtre" }
     let at = { v.convert(NSPoint(x: r.midX, y: r.midY), to: nil) }
-    let ready = spin(4) { tMouse = w.convertPoint(toScreen: at()); return !w.ignoresMouseEvents && ((v as? NSButton)?.isEnabled ?? true) }
-    guard ready else { return "la fenêtre ne prend pas la souris, ou bouton inactif" }
-    let p = at(), hit = w.contentView!.hitTest(w.contentView!.superview!.convert(p, from: nil))
-    guard let hit, hit === v || v.isDescendant(of: hit) else { return "touche \(hit.map { "\(type(of: $0))" } ?? "rien")" }
+    // Ce que la souris toucherait là. Une bulle qui vient de naître reste cachée, dans un coin de la fenêtre, jusqu'au
+    // passage suivant de Bip : personne ne peut cliquer dessus, et le clic s'y perdrait.
+    let under = { w.contentView!.hitTest(w.contentView!.superview!.convert(at(), from: nil)) }
+    func touched() -> Bool {
+        guard !v.isHiddenOrHasHiddenAncestor, let hit = under() else { return false }
+        return hit === v || (hit !== w.contentView && v.isDescendant(of: hit))
+    }
+    func takesMouse() -> Bool { !w.ignoresMouseEvents && ((v as? NSButton)?.isEnabled ?? true) }
+    let ready = spin(4) { tMouse = w.convertPoint(toScreen: at()); return takesMouse() && touched() }
+    guard ready else {
+        if v.isHiddenOrHasHiddenAncestor { return "pas affiché" }
+        return takesMouse() ? "touche \(under().map { "\(type(of: $0))" } ?? "rien")" : "la fenêtre ne prend pas la souris, ou bouton inactif"
+    }
+    let p = at()
     if v is NSButton {          // un bouton attend lui-même que la souris se relève
         app.postEvent(event(.leftMouseUp, p, w), atStart: false)
         w.sendEvent(event(.leftMouseDown, p, w))

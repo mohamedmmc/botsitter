@@ -100,15 +100,16 @@ func run(_ c: [String]) -> Any {
     func over() -> Bool { spin(4) { tMouse = onHim; return !w.ignoresMouseEvents } }
     switch c[0] {
     case "bot": return bot.tInfo
-    case "rows": return ["ordre": stack.order, "plus": stack.tMore.isHidden ? "" : "+", "rangs": stack.tRows.mapValues(\.tInfo)] as [String: Any]
+    case "rows": return ["ordre": stack.order, "plus": stack.tMore.isHidden ? "" : "+", "rangs": stack.tRows.mapValues(\.tInfo),
+                        "arc": stack.gathered, "mot": stack.tLabel.map { l in l.tInfo.merging(["id": l.model.id]) { $1 } } ?? [:]] as [String: Any]
     // MARK: la souris
     case "mouse": tMouse = CGPoint(x: Double(c[1])!, y: Double(c[2])!); return "ok"
     case "hover":
-        if let b = stack.tRows[c[1]] { tMouse = b.window!.convertPoint(toScreen: b.convert(NSPoint(x: b.bounds.midX, y: b.bounds.midY), to: nil)) }
+        if let b = stack.tBubble(c[1]) { tMouse = b.window!.convertPoint(toScreen: b.convert(NSPoint(x: b.bounds.midX, y: b.bounds.midY), to: nil)) }
         return "ok"
     case "click":
         if c[1] == "more" { var r = ""; let n = menuOpened { r = click(stack.tMore, stack.tMore.bounds) }; return "\(r), menu de \(n) lignes" }
-        guard let b = stack.tRows[c[2]], let (v, r) = b.tTarget(c[1]) else { return "absent" }
+        guard let b = stack.tBubble(c[2]), let (v, r) = b.tTarget(c[1]) else { return "absent" }
         return click(v, r)
     case "clickmark": guard let m = bot.tMark else { return "absente" }; return click(m.tDisc, m.tDisc.bounds)
     case "pet":
@@ -197,12 +198,13 @@ func run(_ c: [String]) -> Any {
         let t0 = CACurrentMediaTime()
         while CACurrentMediaTime() - t0 < Double(c[1])! {
             _ = spin(1 / 60.0)
-            let b = stack.tRows.mapValues { v -> [Double] in
+            func place(_ v: NSView) -> [Double] {
                 let f = v.window!.convertToScreen(v.superview!.convert(v.frame, to: nil))
                 return [f.minX, f.minY, f.maxX, f.maxY].map(Double.init)
             }
+            let b = stack.tRows.mapValues(place), more = stack.tMore.isHidden ? [] : place(stack.tMore)
             r.append(["t": CACurrentMediaTime() - t0, "x": bot.tPos.x, "y": bot.tPos.y, "oeil": bot.tPeek, "cache": bot.tHiding, "alpha": bot.tAlpha,
-                      "b": b, "on": stack.tRows.filter { $0.value.tInfo["allow_on"] as? Bool == true }.map(\.key)])
+                      "b": b, "plus": more, "mot": stack.tLabel.map(place) ?? [], "on": stack.tRows.filter { $0.value.tInfo["allow_on"] as? Bool == true }.map(\.key)])
         }
         return r
     case "markframe": guard let f = bot.tMark?.frame else { return [] as [Double] }; return [f.minX, f.minY, f.width, f.height].map(Double.init)

@@ -1,4 +1,4 @@
-"""Quand Bip gêne : il se cache, ses bulles restent collées à lui ; pendant une vidéo en plein écran, il disparaît."""
+"""Quand Bip gêne : il se cache, ses bulles en arc autour de lui ; pendant une vidéo en plein écran, il disparaît."""
 from lib import *
 
 home(); bip = Bip(); X0, Y0, X1, Y1 = bip.settled(); info = lambda: bip('bot')
@@ -12,22 +12,50 @@ def gaps(T):
         for k, b in f['b'].items(): g.setdefault(k, []).append((b[0] - f['x'], b[1] - f['y']))
     return [max(max(v[n] for v in L) - min(v[n] for v in L) for L in g.values()) for n in (0, 1)]
 def moved(T): return max(abs(f['x'] - T[0]['x']) + abs(f['y'] - T[0]['y']) for f in T)
-def inside(T): return all(b[0] >= X0 - 1 and b[2] <= X1 + 1 and b[1] >= Y0 - 1 and b[3] <= Y1 + 1 for f in T for b in f['b'].values())
+def discs(f): return list(f['b'].values()) + [b for b in (f['plus'], f['mot']) if b]
+def inside(T): return all(b[0] >= X0 - 1 and b[2] <= X1 + 1 and b[1] >= Y0 - 1 and b[3] <= Y1 + 1 for f in T for b in discs(f))
+def apart(f): return all(a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1] or math.hypot(a[0] + a[2] - b[0] - b[2], a[1] + a[3] - b[1] - b[3]) / 2 >= 26 for n, a in enumerate(discs(f)) for b in discs(f)[n + 1:])
 def peeks(seconds):
     """Ses coups d'œil : durées passées caché, puis dehors."""
     T = bip('follow', seconds); L = [(b['t'], b['oeil']) for a, b in zip(T, T[1:]) if a['oeil'] != b['oeil']]
     spans = lambda out: [round(b[0] - a[0], 1) for a, b in zip(L, L[1:]) if a[1] == out]
     return spans(False), spans(True), T
-def hide(corner, edge): bip('corner', corner); bip('follow', 1.5); bip('hide', edge)
+def hide(corner, edge):
+    """Caché, ses bulles arrivées autour de lui : ce qu'on a vu en chemin."""
+    bip('corner', corner); bip('follow', 1.5); bip('hide', edge); T = []
+    until(lambda: T.extend(bip('follow', .1)) or T[-1]['cache'], 5, 0); return T + bip('follow', .6)
+def reach(f, edge): return max({'bas': b[3] - Y0, 'haut': Y1 - b[1], 'droite': X1 - b[0], 'gauche': b[2] - X0}[edge] for b in discs(f))      # jusqu'où elles vont sur l'écran, depuis son bord
 
 for corner, edge in (('bas-droite', 'droite'), ('bas-gauche', 'gauche'), ('haut-droite', 'droite'), ('bas-droite', 'bas'), ('haut-gauche', 'haut')):
-    story(f'coin {corner}, caché derrière le bord {edge}'); bip.far(); hide(corner, edge); T = bip('follow', 6); dx, dy = gaps(T)
-    check('il se cache', T[-1]['cache'], info()['act']); check('les bulles gardent leur place à côté de lui', dx <= 1.5 and (dy <= 1.5 or edge in ('bas', 'haut')), f'{dx:.1f} et {dy:.1f} pt')
-    check('et restent entières à l’écran', inside(T)); bip('back'); T = bip('follow', 2); check('il revient, les bulles avec lui', not T[-1]['cache'] and gaps(T)[0] <= 1.5 and inside(T), info()['act'])
+    story(f'coin {corner}, caché derrière le bord {edge}'); bip.far(); way = hide(corner, edge); T = bip('follow', 6); dx, dy = gaps(T)
+    check('il se cache', T[-1]['cache'], info()['act']); check('les bulles restent collées à lui', bip('rows')['arc'] and dx <= 1.5 and dy <= 1.5, f'{dx:.1f} et {dy:.1f} pt'); check('petites, sans se toucher', all(abs(b[2] - b[0] - 26) < .1 for b in T[-1]['b'].values()) and apart(T[-1]))
+    check('entières à l’écran, en chemin aussi', inside(way + T)); bip('back'); T = bip('follow', .6); check('il revient, les bulles avec lui', not T[-1]['cache'] and inside(T), info()['act'])
+    T = bip('follow', 1.4); check('de nouveau en colonne', not bip('rows')['arc'] and max(gaps(T)) <= 1.5 and all(abs(b[2] - b[0] - 32) < .1 for b in T[-1]['b'].values()))
+
+story('cinq sessions, à toutes les tailles')
+for i in (3, 4): hook(i, 'UserPromptSubmit', prompt='a')
+until(lambda: bip('rows')['plus'], 5)
+for size in (0, 2, 3, 1):
+    bip('segment', size, 1)
+    for corner, edge in (('bas-droite', 'bas'), ('bas-gauche', 'gauche')):
+        hide(corner, edge); f = bip('follow', .1)[-1]; check(f'taille {size + 1}, bord {edge} : quatre et « +1 », en arc, entières', len(discs(f)) >= 5 and apart(f) and inside([f]))
+hide('bas-droite', 'bas'); until(lambda: not bip('follow', .05)[-1]['oeil'], 8); f = bip('follow', .5)[-1]
+check('en bas, elles tiennent dans le bas de l’écran', reach(f, 'bas') < 60, f'{reach(f, "bas"):.0f} pt, 220 en colonne'); D = f['b'].values(); check('des deux côtés de sa tête', min(b[0] for b in D) < f['x'] - 30 and max(b[2] for b in D) > f['x'] + 30)
+
+story('souris sur l’une d’elles, en arc'); first = bip('rows')['ordre'][0]; bip('hover', first); T = bip('follow', 1.2); r = bip('rows')
+check('sa ligne s’ouvre au-delà de l’arc', r['mot'].get('id') == first and r['mot']['mode'] == 'capsule' and apart(T[-1]) and inside(T), r['mot'].get('titre')); check('aucune ne bouge, il reste caché', max(gaps(T)) < .5 and T[-1]['cache'])
+other = r['ordre'][2]; bip('hover', other); bip('follow', .2); check('une autre : sa ligne à elle', bip('rows')['mot'].get('id') == other); bip('hover', 'mot'); bip('follow', .8); check('la ligne reste ouverte sous la souris', bip('rows')['mot'].get('id') == other)
+bip('opened'); check('un clic dessus ouvre la session', bip('click', 'card', 'mot') == 'ok' and len(bip('opened')) == 1); bip('hover', first); bip('follow', .2); p = ask(int(first.split('-')[1])); bip('follow', 1); r = bip('rows')
+check('une demande arrive sous la souris : rien ne bouge', r['arc'] and r['rangs'][first]['mode'] == 'orb'); bip.far(); check('la souris partie, la carte s’ouvre', bool(bip.card(first)) and not bip('rows')['arc']); bip.ready(first)
+check('rangée avec « – » : un « ? » dans l’arc', bip('click', 'fold', first) == 'ok' and not bip.far() is None and bool(until(lambda: bip('rows')['arc'], 3))); bip('follow', .5); check('un clic la rouvre', bip('click', 'card', first) == 'ok'); bip.far(); check('en carte', bool(bip.card(first))); bip.ready(first)
+check('clic sur « Refuser »', bip('click', 'deny', first) == 'ok' and 'deny' in p.stdout.read()); bip.far(); check('répondu : l’arc revient', until(lambda: bip('rows')['arc'], 4))
+bip('follow', .5); hook(1, 'Stop', last_assistant_message='Fini.'); T = bip('follow', 1.5); check('une session finit : elle le dit au-delà de l’arc, aucune ne bouge', bip('rows')['mot'].get('id') == sid(1) and max(gaps([f for f in T if f['t'] > .6])) < .5 and inside(T)); check('puis se tait', until(lambda: not bip('rows')['mot'], 8))
+for i in (3, 4): hook(i, 'SessionEnd')
+hook(1, 'UserPromptSubmit', prompt='a'); bip('back'); bip('follow', 1.5)
 
 story('coups d’œil'); hide('bas-droite', 'droite'); bip('follow', 3); ins, outs, T = peeks(45)
 check('un toutes les 3 à 6 s, sans s’espacer', len(ins) >= 5 and all(2.7 <= x <= 6.6 for x in ins), ins); check('chacun dure 1,3 à 2,4 s', all(1.1 <= x <= 2.8 for x in outs), outs)
-check('les bulles suivent chacun', gaps(T)[0] <= 1.5, f'{gaps(T)[0]:.1f} pt'); bip('full', 'com.essai'); outs = peeks(20)[1]; check('dans une app en plein écran aussi', len(outs) >= 2, outs); bip('full', 0)
+check('les bulles suivent chacun', max(gaps(T)) <= 1.5, f'{max(gaps(T)):.1f} pt'); bip('full', 'com.essai'); outs = peeks(20)[1]; check('dans une app en plein écran aussi', len(outs) >= 2, outs); bip('full', 0)
 story('souris sur une bulle'); bip('hover', sid(1)); time.sleep(1.2); bip('hover', sid(1)); bip('follow', .6); T = bip('follow', 9); check('rien ne bouge sous la souris', moved(T) < .5, f'{moved(T):.1f} pt en 9 s')
 bip.far(); ins, outs, T = peeks(12); check('la souris partie, les coups d’œil reprennent', bool(ins or outs))
 

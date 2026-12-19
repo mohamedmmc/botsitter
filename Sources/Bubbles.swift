@@ -194,7 +194,7 @@ final class WorkDots: NSView {
 
 /// Bip's own words (greetings, reactions to a click), in a small glass capsule.
 class SpeechPill: GlassPill {
-    private let label = NSTextField(wrappingLabelWithString: "")
+    fileprivate let label = NSTextField(wrappingLabelWithString: "")
     private static let measure = NSTextField(wrappingLabelWithString: "")
     private static let font = NSFont.systemFont(ofSize: 12, weight: .medium)
 
@@ -256,6 +256,12 @@ class SpeechPill: GlassPill {
 /// "+2": the sessions the column has no room for. A click opens Bip's menu, which lists them all.
 final class MorePill: SpeechPill {
     var onClick: (() -> Void)?
+    /// Its width in the arc around him: a disc like the others, unless the number is long.
+    var beadWidth: CGFloat { max(Perch.bead, ceil(label.cell?.cellSize.width ?? 0) + 2) }
+    /// As small as a disc, the text takes the whole width.
+    override func layoutContent() {
+        if bounds.width >= 40 { super.layoutContent() } else { label.frame = NSRect(x: 0, y: ((bounds.height - 16) / 2).rounded(), width: bounds.width, height: 16) }
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
@@ -792,8 +798,11 @@ final class SessionBubble: GlassPill {
     /// Straight to `target`, in one step. A spring moved it there in 0.5 to 0.7 s (30 to 43 frames): each one
     /// made the window server render the glass again, and kept Bip's loop at 60 Hz meanwhile. In one step the
     /// glass is rendered once, and its buttons move once (see `guardButtons`).
-    func place() {
-        if frame != target { frame = target }
+    /// `off`: still that far from it, for the quarter of a second the bubbles take to gather around him or to leave
+    /// (his window moves at each of those frames anyway).
+    func place(off: CGPoint = .zero) {
+        let f = target.offsetBy(dx: off.x, dy: off.y)
+        if frame != f { frame = f }
         if !placed {
             placed = true
             isHidden = false
@@ -845,7 +854,7 @@ final class SessionBubble: GlassPill {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard frame.contains(point) else { return nil }
+        guard !isHidden, frame.contains(point) else { return nil }
         // The buttons take their own clicks; anywhere else on the card opens the session.
         let p = content.convert(point, from: superview)
         for b in answerButtons where !b.isHidden && b.frame.contains(p) { return b }
@@ -963,6 +972,7 @@ final class BubbleStack: NSView {
     private var ranks = ColumnOrder()
     private let overflow = MorePill(plain: true)
     private var overflowSize = NSSize.zero
+    private var overflowPlace = NSRect.zero
     private var moving = false
     private var clockAt = Date.distantPast
     static let maxShown = 4
@@ -996,6 +1006,20 @@ final class BubbleStack: NSView {
     /// Where the pointer counts as in the column: every place its rows have had meanwhile, from the anchor.
     private var zone: [NSRect] = []
     private static let more = "+"           // the row of `overflow`
+
+    // Gathered around him, hidden behind an edge (see `Perch`).
+    /// Around what; kept while they are gathered.
+    private var perch: Perch?
+    /// They are in an arc around him, small discs all of them, rather than in a column beside him.
+    private(set) var gathered = false
+    private var arcDue = false
+    /// On their way from the column to the arc, or back: where the middle of each one was.
+    private var glide: (from: [String: NSPoint], start: CFTimeInterval, length: CFTimeInterval)?
+    var gliding: Bool { glide != nil }
+    /// What the disc under the pointer says, or the one that has just finished: its line opens past the arc, and no
+    /// disc moves.
+    private var label: SessionBubble?
+    private var labelled: String? { label.flatMap { $0.isHidden ? nil : $0.model.id } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -1078,6 +1102,7 @@ final class BubbleStack: NSView {
             if m.state != .waiting || (m.ask != nil ? m.ask != f.ask : m.line != f.line) { putAwayCards[m.id] = nil }
         }
         putAwayCards = putAwayCards.filter { f in models.contains { $0.id == f.key } }
+        if let id = labelled, let m = models.first(where: { $0.id == id }), label?.apply(m) == true { moving = true }
         // The column is laid out again only if something in it may move: an event on a session shown as an orb
         // (a new tool, its end) moves nothing.
         let shown = models.filter { ids.contains($0.id) }
@@ -1134,6 +1159,26 @@ final class BubbleStack: NSView {
     /// The language changed: every bubble written again, the column laid out for their new sizes.
     func relocalize() {
         for b in bubbles.values { b.relocalize() }
+        label?.relocalize()
+        moving = true
+    }
+
+    /// Hidden behind an edge (`p`), the bubbles leave their column and gather around him; out again (nil), they go back
+    /// to it. A card that waits for you needs the column: they stay in it, or go back to it. Never under your pointer:
+    /// once it has gone. `length`: how long they take (as he slips behind his edge, or comes out).
+    func gather(around p: Perch?, length: CFTimeInterval) {
+        if let p, p != perch {
+            perch = p
+            moving = true
+        }
+        let want = p != nil && !waitingShown
+        guard want != gathered, !held else { return }
+        var from: [String: NSPoint] = [:]
+        for (id, b) in bubbles where b.placed { from[id] = NSPoint(x: b.frame.midX, y: b.frame.midY) }
+        if !overflow.isHidden { from[Self.more] = NSPoint(x: overflow.frame.midX, y: overflow.frame.midY) }
+        glide = length > 0 ? (from, CACurrentMediaTime(), length) : nil
+        gathered = want
+        arcDue = want
         moving = true
     }
 
@@ -1155,11 +1200,20 @@ final class BubbleStack: NSView {
         if fold != folded { folded = fold; moving = true }
     }
 
+    /// On their way there or back, the discs stay on the screen (`r`, in this view) while he slips past its edge.
+    func keepGliding(in r: NSRect) {
+        guard gliding else { return }
+        for v in bubbles.values.filter({ $0.mode == .orb && !$0.target.isEmpty }) as [NSView] + (overflow.isHidden ? [] : [overflow]) {
+            let o = NSPoint(x: max(r.minX, min(v.frame.minX, r.maxX - v.frame.width)), y: max(r.minY, min(v.frame.minY, r.maxY - v.frame.height)))
+            if o != v.frame.origin { v.setFrameOrigin(o) }
+        }
+    }
+
     /// How far the column reaches from `anchor` (up, or down when `downward`), bubbles not yet in their
     /// place included: Bip's window grows to hold it all.
     var reach: CGFloat {
         var r: CGFloat = 0
-        for b in bubbles.values {
+        for b in Array(bubbles.values) + (labelled == nil ? [] : [label!]) where !b.target.isEmpty {
             let f = b.placed ? b.frame.union(b.target) : b.target
             r = max(r, downward ? anchor.y - f.minY : f.maxY - anchor.y)
         }
@@ -1172,6 +1226,9 @@ final class BubbleStack: NSView {
     func shift(_ dy: CGFloat) {
         for v in subviews { v.setFrameOrigin(NSPoint(x: v.frame.minX, y: v.frame.minY + dy)) }
         for b in bubbles.values { b.target.origin.y += dy }
+        label?.target.origin.y += dy
+        overflowPlace.origin.y += dy
+        if let g = glide { glide?.from = g.from.mapValues { NSPoint(x: $0.x, y: $0.y + dy) } }
         anchor.y += dy
     }
 
@@ -1209,7 +1266,8 @@ final class BubbleStack: NSView {
     }
 
     private func growZone() {
-        for v in (order.compactMap { bubbles[$0].flatMap { $0.placed ? $0.target : nil } } + (overflow.isHidden ? [] : [overflow.frame])) {
+        for v in (order.compactMap { bubbles[$0].flatMap { $0.placed ? $0.target : nil } } + (overflow.isHidden ? [] : [overflow.frame])
+            + (labelled == nil ? [] : [label!.target])) {
             // With the gaps between the rows.
             let r = v.offsetBy(dx: -anchor.x, dy: -anchor.y).insetBy(dx: -3, dy: -5)
             if !zone.contains(where: { $0.contains(r) }) { zone.append(r) }
@@ -1221,7 +1279,8 @@ final class BubbleStack: NSView {
     func tick(mouse: NSPoint) -> Bool {
         let now = Date()
         // A bubble not yet in its place (its first tick, at the column's corner) is under no pointer.
-        let hovered = order.last { bubbles[$0].map { $0.placed && $0.frame.insetBy(dx: -3, dy: -3).contains(mouse) } ?? false }
+        let onLabel = labelled.flatMap { bubbles[$0] != nil && label!.frame.contains(mouse) ? $0 : nil }
+        let hovered = onLabel ?? order.last { bubbles[$0].map { $0.placed && $0.frame.insetBy(dx: -3, dy: -3).contains(mouse) } ?? false }
         let onMore = !overflow.isHidden && overflow.frame.contains(mouse)
         hold(mouse, on: hovered ?? (onMore ? Self.more : nil), now)
         if let h = hovered, bubbles[h]?.mode == .card { openCard = h }      // the one you read stays open
@@ -1232,7 +1291,8 @@ final class BubbleStack: NSView {
             if b.growsDown != downward { b.growsDown = downward; changed = true }
             looks[id] = wanted(b, over: hovered == id, mouse, now)
         }
-        if moving || changed || looks.contains(where: { bubbles[$0.key]?.look != $0.value }) { fit(&looks, hovered) }
+        if !gathered, moving || changed || looks.contains(where: { bubbles[$0.key]?.look != $0.value }) { fit(&looks, hovered) }
+        if openLabel(hovered, now) { changed = true }
         for (id, l) in looks {
             guard let b = bubbles[id], b.look != l else { continue }
             b.mode = l.mode
@@ -1244,12 +1304,26 @@ final class BubbleStack: NSView {
         if now.timeIntervalSince(clockAt) >= 1 {
             clockAt = now
             for id in order where bubbles[id]?.tickClock(now) == true { changed = true }
+            if labelled != nil, label?.tickClock(now) == true { changed = true }
         }
-        if changed || moving { layoutColumn() }
-        for b in bubbles.values {
-            b.place()
+        if changed || moving { if gathered { layoutArc() } else { layoutColumn() } }
+        let k = glide.map { min(1, (CACurrentMediaTime() - $0.start) / $0.length) } ?? 1
+        func off(_ id: String, _ f: NSRect) -> CGPoint {
+            guard k < 1, let p = glide?.from[id] else { return .zero }
+            let left = 1 - CGFloat(k * k * (3 - 2 * k))             // as he slides
+            return CGPoint(x: (p.x - f.midX) * left, y: (p.y - f.midY) * left)
+        }
+        for (id, b) in bubbles where !b.target.isEmpty {
+            // (A card, or a line that opens, is in its place at once: its buttons move once.)
+            b.place(off: b.mode == .orb ? off(id, b.target) : .zero)
             b.guardButtons()
         }
+        if !overflow.isHidden, glide != nil {
+            let o = off(Self.more, overflowPlace)
+            overflow.setFrameOrigin(NSPoint(x: overflowPlace.minX + o.x, y: overflowPlace.minY + o.y))
+        }
+        if labelled != nil { label?.place() }
+        if k >= 1 { glide = nil }
         moving = false
         return hovered != nil || onMore
     }
@@ -1259,6 +1333,7 @@ final class BubbleStack: NSView {
     /// the pointer: its buttons stay put.
     private func wanted(_ b: SessionBubble, over: Bool, _ mouse: NSPoint, _ now: Date) -> SessionBubble.Look {
         let id = b.model.id
+        if gathered { return .init(mode: .orb) }         // its words open past the arc (`openLabel`)
         if b.model.state == .waiting {
             if putAwayCards[id] != nil { return .init(mode: over ? .capsule : .orb) }
             if folded.contains(id) { return .init(mode: .capsule) }
@@ -1267,6 +1342,28 @@ final class BubbleStack: NSView {
         }
         if over || (b.announceUntil.map { $0 > now } ?? false) { return .init(mode: b.wordy ? .note : .capsule) }
         return .init(mode: held && b.mode == .note && b.wordy ? .note : .orb)
+    }
+
+    /// Gathered around him, one line at most is open, past the arc: that of the disc under the pointer (and it stays as
+    /// long as the pointer is on it, or on its way there), or else of the session that finished last. True if the
+    /// label changed.
+    private func openLabel(_ hovered: String?, _ now: Date) -> Bool {
+        let told = order.filter { bubbles[$0]?.announceUntil.map { $0 > now } ?? false }
+            .max { bubbles[$0]!.announceUntil! < bubbles[$1]!.announceUntil! }
+        guard gathered, let id = hovered ?? (held ? labelled.flatMap { bubbles[$0] == nil ? nil : $0 } : nil) ?? told, let b = bubbles[id] else {
+            return label.map { GlassPill.show($0, false) } ?? false
+        }
+        let l = label ?? SessionBubble(b.model)
+        if label == nil {
+            l.onClick = { [weak self] id in self?.clicked(id) }
+            addSubview(l)
+            label = l
+        }
+        let was = (l.look, labelled)
+        if l.model != b.model { l.apply(b.model) }
+        l.mode = b.model.state != .waiting && b.wordy ? .note : .capsule
+        GlassPill.show(l, true)
+        return was.0 != l.look || was.1 != id
     }
 
     /// Nothing opens past the edge of the screen: a note then says what it can in one line. Held (a gap, another
@@ -1328,6 +1425,26 @@ final class BubbleStack: NSView {
         return (rows, y - Self.gap)
     }
 
+    /// Around him, as `Perch` says. Nothing moves while the pointer is there: a new session waits for it to leave.
+    private func layoutArc() {
+        guard let perch else { return }
+        if arcDue || !held {
+            arcDue = false
+            let ids = order + (overflow.isHidden ? [] : [Self.more])
+            for (id, c) in zip(ids, perch.places(ids.count)) {
+                let w = id == Self.more ? overflow.beadWidth : Perch.bead
+                let f = NSRect(x: c.x - (w / 2).rounded(), y: c.y - Perch.bead / 2, width: w, height: Perch.bead)
+                if let b = bubbles[id] { b.target = f } else { overflowPlace = f; if overflow.frame != f { overflow.frame = f } }
+            }
+            places = [:]
+        }
+        if let id = labelled, let bead = bubbles[id]?.target {
+            let arc = (order.compactMap { bubbles[$0]?.target }.filter { !$0.isEmpty } + (overflow.isHidden ? [] : [overflowPlace])).reduce(NSRect.null) { $0.union($1) }
+            label!.target = perch.label(label!.wantedSize, for: bead, past: arc)
+        }
+        if held { growZone() }
+    }
+
     /// Rows from the bottom up (or from the top down), next to Bip, curving slightly in towards his head.
     private func layoutColumn() {
         let (rows, _) = arrange { bubbles[$0]?.wantedSize.height ?? Self.moreHeight }
@@ -1338,7 +1455,7 @@ final class BubbleStack: NSView {
             let near = anchor.x - side * min(CGFloat(r.step) * 5, inwardMax)
             let f = NSRect(x: (side < 0 ? near - s.width : near).rounded(),
                            y: (downward ? anchor.y - r.y - s.height : anchor.y + r.y).rounded(), width: s.width, height: s.height)
-            if let b { b.target = f } else if overflow.frame != f { overflow.frame = f }
+            if let b { b.target = f } else { overflowPlace = f; if overflow.frame != f { overflow.frame = f } }
             places[r.id] = (r.y, r.step)
         }
         if held { growZone() }
@@ -1346,6 +1463,7 @@ final class BubbleStack: NSView {
 
     /// The rows as they are, in this view's coordinates: where Bip's words must not go.
     var rows: [NSRect] {
-        order.compactMap { bubbles[$0].map(\.target) } + (overflow.isHidden ? [] : [overflow.frame])
+        order.compactMap { bubbles[$0].map(\.target) }.filter { !$0.isEmpty } + (overflow.isHidden ? [] : [overflowPlace])
+            + (labelled == nil ? [] : [label!.target])
     }
 }

@@ -5,6 +5,8 @@ home(); bip = Bip(); X0, Y0, X1, Y1 = bip.settled(); info = lambda: bip('bot')
 WHO = [n.lower() for n in bip('choices')[0]['choix']]
 def pick(who): return bip('segment', WHO.index(who), 0)
 def words(L, k): return any(L.startswith(x[:12]) for x in bip('voice')[k])
+def apart(f):      # les bulles ne se touchent pas
+    D = list(f['b'].values()); return all(math.hypot(a[0] + a[2] - b[0] - b[2], a[1] + a[3] - b[1] - b[3]) / 2 >= 26 for n, a in enumerate(D) for b in D[n + 1:])
 def inside(T): return all(b[0] >= X0 - 1 and b[2] <= X1 + 1 and b[1] >= Y0 - 1 and b[3] <= Y1 + 1 for f in T for b in f['b'].values())
 def gaps(T):
     """De combien chaque bulle a bougé par rapport à lui, en largeur."""
@@ -37,8 +39,8 @@ for who in WHO[1:]:
     for corner, edge in (('bas-droite', 'droite'), ('haut-gauche', 'haut'), ('bas-gauche', 'gauche'), ('bas-droite', 'bas')):
         bip('corner', corner); bip('follow', 1.2); T = bip('follow', .3); near = min(min(abs(b[0] - f['x']), abs(b[2] - f['x'])) for f in T for b in f['b'].values())
         ok = inside(T) and wide / 2 < near < wide / 2 + 30
-        bip('hide', edge); T = bip('follow', 5); f = T[-1]; out = {'droite': f['x'] > X1 - 1, 'gauche': f['x'] < X0 + 1, 'bas': f['y'] < Y0, 'haut': f['y'] > Y1 - 14 * 8}[edge]
-        check(f'{who}, {corner}, caché {edge}', ok and f['cache'] and out and gaps(T) <= 1.5 and inside(T), f'bulle à {near:.0f} pt, écart {gaps(T):.1f} pt'); bip('back'); bip('follow', 1.5)
+        bip('hide', edge); until(lambda: bip('follow', .1)[-1]['cache'], 5); bip('follow', .6); T = bip('follow', 4); f = T[-1]; out = {'droite': f['x'] > X1 - 1, 'gauche': f['x'] < X0 + 1, 'bas': f['y'] < Y0, 'haut': f['y'] > Y1 - 14 * 8}[edge]
+        check(f'{who}, {corner}, caché {edge}', ok and f['cache'] and out and gaps(T) <= 1.5 and inside(T) and apart(f) and bip('rows')['arc'], f'bulle à {near:.0f} pt, écart {gaps(T):.1f} pt'); bip('back'); bip('follow', 1.5)
 p = ask(1); check('une demande : sa carte, entière', bool(bip.card(sid(1))) and inside(bip('follow', 1.5))); bip.ready(sid(1))
 check('clic sur « Refuser »', bip('click', 'deny', sid(1)) == 'ok' and 'deny' in p.stdout.read()); bip.far()
 

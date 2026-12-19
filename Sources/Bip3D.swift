@@ -45,6 +45,10 @@ struct Bip3DFrame {
     /// Asleep with nobody at the Mac, or over a full screen app (`Bot.holdsStill`): his breathing holds still, then
     /// goes on from where it stopped.
     var still = false
+    /// A session has just finished: the party (with "Reduce motion", there is no confetti to tell it).
+    var party = false
+    /// "Reduce motion": the other characters keep their flourishes to themselves (see `HeroRig.burst`).
+    var calm = false
 }
 
 /// Feelings beyond the eyes: brows, a mouth, and a few extras. (Prototype: only on the `--emotions3d`
@@ -78,10 +82,10 @@ final class Bip3D {
     let layer = CALayer()
     /// Between the two: cuts the Metal layer under his speech bubble's glass (see `ceiling`).
     private let clip = CALayer()
-    private let metal = CAMetalLayer()
+    let metal = CAMetalLayer()
     private let device: MTLDevice
     private let queue: MTLCommandQueue
-    private let renderer: SCNRenderer
+    let renderer: SCNRenderer
     private var msaaColor: MTLTexture?, msaaDepth: MTLTexture?
     private var pixelSize = CGSize.zero
     /// The last frame sent to the GPU: one at a time. Its status is read when the next one is due, instead
@@ -97,7 +101,7 @@ final class Bip3D {
     private var lastShown: [CGFloat] = []
     private var lastShownTime: Double = 0
     private var forceRender = true
-    private var pixelScale: CGFloat = 2
+    private(set) var pixelScale: CGFloat = 2
     private var feetPad: CGFloat = 0
     /// The breathing shown by the layer (see `breathe`), and where it scales from (0: his feet on the ground,
     /// 1: upside down, his feet at the top).
@@ -110,18 +114,18 @@ final class Bip3D {
 
     let scene = SCNScene()              // read by the off-screen renders (sheets, setup pictures)
     let cameraNode = SCNNode()
-    private var pointsPerUnit: CGFloat = 77
+    private(set) var pointsPerUnit: CGFloat = 77
     /// Which side his session bubbles are on (-1 left, +1 right, 0 none). On that side the Metal layer stops just
     /// past what he draws: the bubbles' glass beside him then has nothing under it that changes when he moves
     /// (with the layer under it, every frame made the window server blur that glass again, about a point of its
     /// CPU while he codes). Only a shower of confetti, which falls a little wider, gets the whole width back while
-    /// it lasts.
+    /// it lasts (and, for another character, the streaks behind him as he runs: `HeroRig.wide`).
     var tightSide: CGFloat = 0 { didSet { if tightSide != oldValue { fit() } } }
     /// How far he draws from his middle, in units, confetti aside: measured on every pose, feeling and tool
     /// (raised arms, the key light's shadow on his right, the laptop), with half a grid step to spare.
     static let reachLeft: CGFloat = 0.8, reachRight: CGFloat = 1.1
     /// Points from his middle to the edge of what he draws on one side (-1 left, +1 right).
-    func reach(_ side: CGFloat) -> CGFloat { ((side < 0 ? Self.reachLeft : Self.reachRight) * pointsPerUnit).rounded(.up) }
+    func reach(_ side: CGFloat) -> CGFloat { ((side < 0 ? build.reach.left : build.reach.right) * pointsPerUnit).rounded(.up) }
     /// His speech bubble is over his head: its bottom, less a hair, in points above the bottom of his area
     /// (infinite: no bubble there). The Metal layer goes far above his head (he jumps, throws his arms up), so
     /// under that glass too, and each frame, each step of his breathing made the window server blur it again for
@@ -172,15 +176,16 @@ final class Bip3D {
     private var eyesPlain = false
 
     // Rig: flip (head down) › root (lift, yaw) › tilt (pitch, roll) › squash (scale at the feet) › legs + torso (crouch).
-    private let flipNode = SCNNode(), root = SCNNode(), tilt = SCNNode(), squashNode = SCNNode(), torso = SCNNode()
-    private var flipK: CGFloat = 0
+    let root = SCNNode(), squashNode = SCNNode(), torso = SCNNode()
+    private let flipNode = SCNNode(), tilt = SCNNode()
+    private(set) var flipK: CGFloat = 0
     private var arms: [SCNNode] = []          // 0 = screen left (x < 0), 1 = screen right
-    private var legs: [SCNNode] = []
+    private(set) var legs: [SCNNode] = []
     private let face = SCNNode()
     private var eyes: [SCNNode] = [], shines: [SCNNode] = [], happy: [SCNNode] = [], blush: [SCNNode] = []
     private let laptopPivot = SCNNode(), laptop = SCNNode()
     private let blob = SCNNode()
-    private let keyNode = SCNNode()
+    let keyNode = SCNNode()
     // The key light's shadow on the ground, projected by hand: one mesh, rewritten when Bip moves.
     private var shadowCasters: [(node: SCNNode, half: SIMD3<Float>)] = []
     private var shadowBuffer: MTLBuffer?
@@ -195,8 +200,10 @@ final class Bip3D {
     private var laptopScreen = SCNNode(), laptopKeys = SCNNode(), laptopSticker = SCNNode(), floorNode = SCNNode()
     // Expressions (see Mood3D).
     private var brows: [SCNNode] = [], mouths: [Mood3D.Mouth: SCNNode] = [:]
-    private var heartEyes: [SCNNode] = [], spirals: [SCNNode] = [], stars: [SCNNode] = []
-    private let sweatNode = SCNNode(), confettiNode = SCNNode(), mugNode = SCNNode()
+    private var heartEyes: [SCNNode] = [], spirals: [SCNNode] = []
+    private(set) var stars: [SCNNode] = []
+    private let sweatNode = SCNNode(), confettiNode = SCNNode()
+    let mugNode = SCNNode()
     private var shownMood = Mood3D()
     private var browY: CGFloat = 0.84, browT: CGFloat = 0
     // Expression parts grow in and shrink away (`popTime`) instead of showing up from one frame to the next:
@@ -218,22 +225,31 @@ final class Bip3D {
     static let showerFade: CGFloat = 4.0, showerEnd: CGFloat = 4.5
 
     // Smoothed animation state.
-    private var yaw: CGFloat = 0, pitch: CGFloat = 0, roll: CGFloat = 0
-    private var lookX: CGFloat = 0, lookY: CGFloat = 0
+    private(set) var yaw: CGFloat = 0, pitch: CGFloat = 0, roll: CGFloat = 0
+    private(set) var lookX: CGFloat = 0, lookY: CGFloat = 0
     private var armAngle: [CGFloat] = [0, 0], swingAmp: CGFloat = 0, swayK: CGFloat = 1
     private var reach: CGFloat = 0, tap: [CGFloat] = [0, 0]   // typing pose: arms on the keyboard
     private var legLift: [CGFloat] = [0, 0, 0, 0]
     private var crouch: CGFloat = 0
-    private var eyeOpen: CGFloat = 1, eyeWide: CGFloat = 0, happyK: CGFloat = 0, blushK: CGFloat = 0
+    private(set) var eyeOpen: CGFloat = 1, eyeWide: CGFloat = 0
+    private var happyK: CGFloat = 0, blushK: CGFloat = 0
     private var laptopK: CGFloat = 0, laptopV: CGFloat = 0
-    private var lastLift: CGFloat = 0, squash: CGFloat = 0, squashV: CGFloat = 0
-    private var walkPhase: CGFloat = 0
+    private(set) var lastLift: CGFloat = 0
+    private var squash: CGFloat = 0, squashV: CGFloat = 0
+    private(set) var walkPhase: CGFloat = 0
     private var backK: CGFloat = 0              // stepped back from the laptop, a command running
 
     static let elevation: CGFloat = 13 * .pi / 180
 
-    init?() {
+    /// Who is on this rig: Bip himself, or another character in his place (`rig`).
+    let hero: Hero
+    private let build: Build
+    private var rig: HeroRig?
+
+    init?(_ who: Hero = .bip) {
         guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue() else { return nil }
+        hero = who
+        build = who.build
         device = d
         queue = q
         renderer = SCNRenderer(device: d, options: nil)
@@ -261,6 +277,8 @@ final class Bip3D {
         buildLaptop()
         buildGround()
         renderer.pointOfView = cameraNode
+        rig = HeroRig.make(self)
+        rig?.build()
         // Only the big shapes cast the key light's shadow (see `updateGroundShadow`): not the face details,
         // cheeks, laptop screen or confetti.
         for n in [face, laptopScreen, laptopKeys, laptopSticker, blob, floorNode, sweatNode, confettiNode] + blush + stars {
@@ -272,7 +290,7 @@ final class Bip3D {
         renderer.prepare([confettiShower], completionHandler: nil)
     }
 
-    private static func noShadow(_ n: SCNNode) {
+    static func noShadow(_ n: SCNNode) {
         n.castsShadow = false
         for c in n.childNodes { noShadow(c) }
     }
@@ -290,12 +308,14 @@ final class Bip3D {
         fit()
     }
 
+    private var wantsWide: Bool { tightSide == 0 || showerStart >= 0 || rig?.wide == true }
+
     /// The Metal layer over the whole area, or (bubbles beside him) only up to his reach on their side, and the
     /// camera moved so that he stays exactly where he was.
     private func fit() {
         guard areaSize.width > 0 else { return }
         let half = areaSize.width / 2
-        wideShown = tightSide == 0 || showerStart >= 0
+        wideShown = wantsWide
         let left = wideShown || tightSide > 0 ? half : min(half, reach(-1))
         let right = wideShown || tightSide < 0 ? half : min(half, reach(1))
         let size = CGSize(width: left + right, height: areaSize.height)
@@ -313,6 +333,7 @@ final class Bip3D {
         cut(at: cutAt, always: true)
         bipX = (left - right) / 2
         shownBreath = .nan                           // set again at the next update
+        rig?.dropHover()
         forceRender = true
         // Put the feet (scene origin) exactly `feetPad` above the bottom edge, `left` points from the left one.
         let e = Self.elevation
@@ -329,11 +350,17 @@ final class Bip3D {
     /// Cuts the layer under his speech bubble, as long as nothing he draws reaches that high.
     private func keepBelowSpeech(_ f: Bip3DFrame, lift: CGFloat, stretch: CGFloat, breath: CGFloat) {
         guard ceiling.isFinite else { return cut(at: .infinity) }
-        let calm = lift < 0.001 && abs(stretch - 1) < 0.02 && flipK < 0.001 && max(armAngle[0], armAngle[1]) < 1.3
+        var calm = lift < 0.001 && abs(stretch - 1) < 0.02 && flipK < 0.001
             && spiralK == 0 && showerStart < 0 && f.run < 0.005 && f.lookUp < 0.005 && abs(roll) < 0.08
             && f.act != .walk && f.act != .dance && f.act != .dragged && f.act != .stretch
         let unit = pointsPerUnit / 9.6
-        let top = (Self.headTop + (Self.headTopSitting - Self.headTop) * min(1, max(0, crouch))) * unit
+        var top = (Self.headTop + (Self.headTopSitting - Self.headTop) * min(1, max(0, crouch))) * unit
+        if let rig {                    // the others wave swords and pincers about: only when they do nothing
+            calm = calm && [.idle, .look, .think, .sleep].contains(f.act) && f.mood.turn == 0
+            top = build.head * unit + rig.hoverTop
+        } else {
+            calm = calm && max(armAngle[0], armAngle[1]) < 1.3
+        }
         cut(at: calm && feetPad + top * stretch * (1 + max(0, breath)) + 0.5 <= ceiling ? ceiling : .infinity)
     }
 
@@ -467,7 +494,11 @@ final class Bip3D {
     private func eyeRegion() -> MTLRegion? {
         let k = pointsPerUnit * pixelScale
         var minX = CGFloat.infinity, maxX = -CGFloat.infinity, minY = CGFloat.infinity, maxY = -CGFloat.infinity
-        for eye in eyes {
+        for p in rig?.eyeCorners() ?? [] {
+            let c = cameraNode.convertPosition(p, from: nil)
+            minX = min(minX, c.x); maxX = max(maxX, c.x); minY = min(minY, c.y); maxY = max(maxY, c.y)
+        }
+        for eye in eyes where rig == nil {
             for x: CGFloat in [-0.06, 0.06] { for y: CGFloat in [-0.11, 0.11] { for z: CGFloat in [-0.04, 0.06] {
                 let c = eye.convertPosition(SCNVector3(x, y, z), to: cameraNode)
                 minX = min(minX, c.x); maxX = max(maxX, c.x); minY = min(minY, c.y); maxY = max(maxY, c.y)
@@ -834,7 +865,8 @@ final class Bip3D {
 
     // MARK: - Animation
 
-    func update(_ f: Bip3DFrame) {
+    func update(_ given: Bip3DFrame) {
+        let f = rig?.frame(given) ?? given
         let dt = max(0.001, f.dt), t = CGFloat(f.now)
         lidBlink = f.blinkOf != nil && f.pose.eyes == .closed && lidFor >= 0 && lidFor == framesPresented
             && layer.superlayer != nil
@@ -908,6 +940,12 @@ final class Bip3D {
             pitchT = mix(pitchT, 0.04 + 0.10 * stride)
             rollT = mix(rollT, 0) + 0.035 * sin(walkPhase) * stride
             bob = max(bob, 0.03 * abs(sin(walkPhase)) * stride)
+        }
+        if let rig {
+            var m = Motion(yaw: yawT, pitch: pitchT, roll: rollT, bob: bob)
+            rig.body(&m, f, t)
+            (yawT, pitchT, rollT, bob) = (m.yaw, m.pitch, m.roll, m.bob)
+            if deskRun { yawT = mix(yawT, rd * 1.2) }       // whatever he was doing
         }
         if U > 0.002 {
             pitchT += (-0.30 - pitchT) * U
@@ -1008,7 +1046,7 @@ final class Bip3D {
         approach(&blushK, p.blush ? 1 : 0, 20)
         let open = (1 - happyK) * (1 - cover)
         let ex = (1 + 0.18 * eyeWide) * open, ey = eyeOpen * (1 + 0.32 * eyeWide) * open
-        eyesPlain = open > 0.995 && eyeOpen > 0.995
+        eyesPlain = open > 0.995 && eyeOpen > 0.995 && rig?.blinks != false
         let arc = happyK * (1 - cover)
 
         let bt: (y: CGFloat, t: CGFloat)?       // brow height, and tilt (positive: inner ends up)
@@ -1033,7 +1071,7 @@ final class Bip3D {
         _ = pop(&browK, bt != nil)
         if browWas != (browK, browY, browT) { movedBrows = true }
         // Each part on its own: a mouth fading out while another fades in keeps their sum still.
-        var popped: [CGFloat] = [browK, heartsK, spiralK, sweatK, mugK]
+        var popped: [CGFloat] = [browK, heartsK, sweatK]
         for (kind, _) in mouths { popped.append(mouthK[kind] ?? 0) }
 
         // Confetti: the party starts a shower (and starts it again if a new party begins); it then runs on its
@@ -1066,7 +1104,7 @@ final class Bip3D {
             }
         }
 
-        if wideShown != (tightSide == 0 || showerStart >= 0) { fit() }     // confetti: the whole width while they last
+        if wideShown != wantsWide { fit() }     // confetti: the whole width while they last
 
         // Squash & stretch: stretch going up, bounce on landing, breathe the rest of the time.
         let lift = f.lift / pointsPerUnit
@@ -1080,7 +1118,7 @@ final class Bip3D {
         if !f.still { breathClock += dt }
         let breath = breathClock
         let chest = f.act == .sleep ? 0.028 * sin(breath * 2 * .pi / 3.0) : 0.012 * sin(breath * 2 * .pi / 1.7)
-        breathe(chest, flip: flipK)
+        if let rig, rig.floats { rig.hover(breath, asleep: f.act == .sleep) } else { breathe(chest, flip: flipK) }
         // Running: a little stretch between footfalls, a little squash on each one.
         // Before a wanted jump: squashed for the push-off. Thrown into his corner: a harder landing.
         if f.impact > 0 { squashV -= 1.3 * f.impact }
@@ -1111,16 +1149,22 @@ final class Bip3D {
         // press too (and more slowly), is wholly covered. Counted in full, it asked for two frames in three that
         // changed nothing on screen, the pointer near him.
         let free = max(0, 1 - reach)
-        let shown: [CGFloat] = [
+        var shown: [CGFloat] = [
             (lift + bob) * P, yaw * 0.6 * P, pitch * 0.9 * P, roll * 0.9 * P, (sy - 1) * 0.9 * P, (sxz - 1) * 0.5 * P,
-            shownArm[0] * 0.3 * P * free, shownArm[1] * 0.3 * P * free, swing * 0.3 * P * free, reach * 0.35 * P,
-            tap[0] * 0.15 * P, tap[1] * 0.15 * P, crouch * 0.143 * P, dangle * 0.26 * P,
-            legLift[0] * P, legLift[1] * P, legLift[2] * P, legLift[3] * P,
-            ex * 0.1 * P, ey * 0.2 * P, happyK * 0.15 * P, blushK * 0.1 * P,
-            lookX * 0.045 * P, lookY * 0.03 * P, lk * 0.6 * P, k * 0.5 * P, flipK * P,
-            spiralK > 0 || heartsK > 0 ? sin(t * 3) * 0.3 * P : 0, showerShown * P,
-            browK > 0 ? browY * P : 0, browK > 0 ? browT * 0.06 * P : 0, backK * 0.08 * P,
-        ] + popped.map { $0 * 0.2 * P }
+            lk * 0.6 * P, k * 0.5 * P, flipK * P, showerShown * P, spiralK * 0.2 * P, mugK * 0.2 * P,
+        ]
+        if let rig {
+            shown += rig.step(f, dt, t).map { $0 * P }
+        } else {
+            shown += [
+                shownArm[0] * 0.3 * P * free, shownArm[1] * 0.3 * P * free, swing * 0.3 * P * free, reach * 0.35 * P,
+                tap[0] * 0.15 * P, tap[1] * 0.15 * P, crouch * 0.143 * P, dangle * 0.26 * P,
+                legLift[0] * P, legLift[1] * P, legLift[2] * P, legLift[3] * P,
+                ex * 0.1 * P, ey * 0.2 * P, happyK * 0.15 * P, blushK * 0.1 * P, lookX * 0.045 * P, lookY * 0.03 * P,
+                spiralK > 0 || heartsK > 0 ? sin(t * 3) * 0.3 * P : 0,
+                browK > 0 ? browY * P : 0, browK > 0 ? browT * 0.06 * P : 0, backK * 0.08 * P,
+            ] + popped.map { $0 * 0.2 * P }
+        }
         var moved: CGFloat = forceRender || lastShown.count != shown.count ? .infinity : 0
         if moved == 0 { for (a, b) in zip(shown, lastShown) { moved = max(moved, abs(a - b)) } }
         let due = moved > Self.motionThreshold && f.now - lastShownTime >= 1 / f.maxFps - 0.003
@@ -1237,7 +1281,7 @@ final class Bip3D {
         root.eulerAngles = SCNVector3(0, yaw, 0)
         tilt.eulerAngles = SCNVector3(pitch, 0, roll)
         tilt.position = SCNVector3(0, 0, -0.08 * backK)
-        let mid: CGFloat = 0.475
+        let mid: CGFloat = rig?.middle ?? 0.475
         flipNode.eulerAngles = SCNVector3(0, 0, th)
         flipNode.position = SCNVector3(mid * sin(th), mid * (1 - cos(th)), 0)
         floorNode.isHidden = flipK > 0.02
@@ -1246,6 +1290,7 @@ final class Bip3D {
         laptopPivot.eulerAngles = SCNVector3(0, yaw, 0)
         blob.scale = SCNVector3(k, k, 1)
         blob.opacity = (0.25 + 0.75 * k) * (1 - flipK)
+        rig?.write(f, t)
 
         // The ground shadow follows the rig before a frame is drawn, and always off screen (nothing waits on Bip
         // there, so the last frame may be waited for).
@@ -1909,10 +1954,11 @@ final class Bip3D {
         }
     }
 
-    /// `Bip --snapshot3d out.png`: a sheet of poses rendered off-screen, to check the model without the app.
-    static func debugSheet(to path: String) {
-        guard let b = Bip3D() else { return }
-        let size = NSSize(width: 250, height: 216)
+    /// `Bip --snapshot3d out.png [ronin|rivet|omega]`: a sheet of poses rendered off-screen, to check the model
+    /// without the app.
+    static func debugSheet(to path: String, _ who: Hero = .bip) {
+        guard let b = Bip3D(who) else { return }
+        let size = NSSize(width: 250, height: 216 + (who.build.up * 8).rounded())
         b.layout(size: size, unit: 8, feetPad: 19, scale: 2)
         var shots: [(String, Bip3DFrame)] = []
         func frame(_ act: Bot.Act, _ edit: (inout Pose) -> Void, lift: CGFloat = 0, walk: CGFloat = 0) -> Bip3DFrame {

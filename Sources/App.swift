@@ -16,8 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if defaults.object(forKey: "setupDone") == nil && defaults.object(forKey: "homeX") != nil {
             defaults.set(true, forKey: "setupDone")
         }
-        defaults.register(defaults: ["unit": 8.0, "onTop": true, "bubbles": true, "sound": true, "style": "3d", "wander": false,
-                                     "dodge": true])
+        defaults.register(defaults: ["unit": 8.0, "onTop": true, "bubbles": true, "sound": true, "style": "3d", "hero": "bip",
+                                     "wander": false, "dodge": true])
         // Not set up on this Mac yet, or opened from the disk image: only the installer, no Bip until its end.
         if SetupAssistant.installerMode {
             let s = SetupAssistant()
@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bot.soundEnabled = defaults.bool(forKey: "sound")
         bot.quietInFocus = defaults.bool(forKey: "quietInFocus") && Focus.allowed
         bot.setOnTop(defaults.bool(forKey: "onTop"))
+        bot.setHero(Hero(rawValue: defaults.string(forKey: "hero") ?? "") ?? .bip)
         bot.setStyle(Bot.Style(rawValue: defaults.string(forKey: "style") ?? "") ?? .threeD)
         bot.wander = defaults.bool(forKey: "wander")
         bot.dodgeEnabled = defaults.bool(forKey: "dodge")
@@ -223,17 +224,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
         }
 
+        let talks = NSMenuItem(title: txt.talks(bot.hero.name), action: #selector(toggleBubbles), keyEquivalent: "")
+        talks.target = self
+        talks.image = MenuKit.symbol("text.bubble")
         m.addItem(MenuKit.header(txt.appearance))
+        let styles: [Bot.Style] = [.threeD, .pixel]
+        let styleRow = SegmentRowView(label: txt.style, options: ["3D", "Pixel"],
+                                      selected: styles.firstIndex(of: bot.style) ?? 0) { [weak self] i in self?.setStyle(styles[i]) }
+        // The Pixel style is for Bip only: with another character, the row shows 3D and can't be changed.
+        func showStyle() {
+            styleRow.select(styles.firstIndex(of: bot.style) ?? 0, enabled: bot.hero == .bip,
+                            hint: bot.hero == .bip ? nil : txt.styleHint(bot.hero.name))
+        }
+        showStyle()
+        m.addItem(MenuKit.item(SegmentRowView(label: txt.character, options: Hero.allCases.map(\.name),
+                                              selected: Hero.allCases.firstIndex(of: bot.hero) ?? 0) { [weak self] i in
+            self?.setHero(Hero.allCases[i])
+            showStyle()
+            talks.title = txt.talks(Hero.allCases[i].name)
+        }))
         let units = [5.0, 8.0, 11.0, 16.0]
         m.addItem(MenuKit.item(SegmentRowView(label: txt.size, options: txt.sizes,
                                               selected: units.firstIndex { abs(Double(bot.unit) - $0) < 0.1 } ?? -1) { [weak self] i in
             self?.setSize(units[i])
         }))
-        let styles: [Bot.Style] = [.threeD, .pixel]
-        m.addItem(MenuKit.item(SegmentRowView(label: txt.style, options: ["3D", "Pixel"],
-                                              selected: styles.firstIndex(of: bot.style) ?? 0) { [weak self] i in
-            self?.setStyle(styles[i])
-        }))
+        m.addItem(MenuKit.item(styleRow))
         m.addItem(.separator())
 
         m.addItem(MenuKit.header(txt.behavior))
@@ -242,7 +257,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if ContentWatch.supported {
             add(txt.dodge, #selector(toggleDodge), symbol: "eye").state = bot.dodgeEnabled ? .on : .off
         }
-        add(txt.talks, #selector(toggleBubbles), symbol: "text.bubble").state = bot.bubblesEnabled ? .on : .off
+        talks.state = bot.bubblesEnabled ? .on : .off
+        m.addItem(talks)
         add(txt.sound, #selector(toggleSound), symbol: "bell").state = bot.soundEnabled ? .on : .off
         if bot.soundEnabled {
             add(txt.quietInFocus, #selector(toggleQuietInFocus), symbol: "moon").state = bot.quietInFocus ? .on : .off
@@ -507,6 +523,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleWander() {
         bot.wander.toggle()
         defaults.set(bot.wander, forKey: "wander")
+    }
+
+    private func setHero(_ h: Hero) {
+        defaults.set(h.rawValue, forKey: "hero")
+        bot.setHero(h, hello: true)
     }
 
     private func setStyle(_ st: Bot.Style) {

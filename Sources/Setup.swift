@@ -659,7 +659,7 @@ final class SetupAssistant: NSObject, NSWindowDelegate {
         place(SetupRow(width: w, title: txt.sound, control: SetupStyle.toggle(defaults.bool(forKey: "sound")) { [weak self] on in
             self?.save(on, "sound")
         }), 2)
-        place(SetupRow(width: w, title: txt.talks, control: SetupStyle.toggle(defaults.bool(forKey: "bubbles")) { [weak self] on in
+        place(SetupRow(width: w, title: txt.talks(Hero.bip.name), control: SetupStyle.toggle(defaults.bool(forKey: "bubbles")) { [weak self] on in
             self?.save(on, "bubbles")
         }), 2)
     }

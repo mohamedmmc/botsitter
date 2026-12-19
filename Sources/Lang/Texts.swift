@@ -47,6 +47,14 @@ enum Language: String, CaseIterable {
 /// What Bip says and shows right now, in the chosen language.
 private(set) var txt: Texts = Language.current.texts
 
+/// What a character says, in his own words: one line picked at random among those of the moment.
+struct Voice {
+    let hello, chatter, click, grabbed, dropped, codeLines, think, greet, wake, sleep, danceLines, oops, welcome, coffee, sulk,
+        forgive, dizzy: [String]
+    let hide, fade: [String]                 // no room left: he says how to bring him back
+    let hideHint, fadeHint: String           // the same without a word of his own, once in a while
+}
+
 /// Every word Bip shows or says, in one language.
 protocol Texts {
     // MARK: Menu
@@ -71,12 +79,14 @@ protocol Texts {
     var appearance: String { get }
     var size: String { get }
     var sizes: [String] { get }              // small, medium, large, huge
+    var character: String { get }
     var style: String { get }
+    func styleHint(_ name: String) -> String // tooltip of the style when it can't be chosen: the others are only in 3D
     var behavior: String { get }
     var wander: String { get }
     var onTop: String { get }
     var dodge: String { get }
-    var talks: String { get }
+    func talks(_ name: String) -> String
     var sound: String { get }
     var quietInFocus: String { get }
     var focusNotAllowed: String { get }
@@ -175,27 +185,7 @@ protocol Texts {
     var connectedToClaude: String { get }
     var claudeUpdated: String { get }
     var disconnectedFromClaude: String { get }
-    var hello: [String] { get }
-    var chatter: [String] { get }
-    var click: [String] { get }
-    var grabbed: [String] { get }
-    var dropped: [String] { get }
-    var codeLines: [String] { get }
-    var think: [String] { get }
-    var greet: [String] { get }
-    var wake: [String] { get }
-    var sleep: [String] { get }
-    var danceLines: [String] { get }
-    var oops: [String] { get }
-    var welcome: [String] { get }
-    var coffee: [String] { get }
-    var sulk: [String] { get }
-    var forgive: [String] { get }
-    var dizzy: [String] { get }
-    var hide: [String] { get }
-    var fade: [String] { get }
-    var hideHint: String { get }       // hiding without a word: how to bring him back, once in a while
-    var fadeHint: String { get }
+    func voice(_ hero: Hero) -> Voice            // all he says of his own accord, in his own words
     func time(_ date: Date) -> String
     func hour(_ h: Int) -> [String]
 

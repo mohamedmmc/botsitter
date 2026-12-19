@@ -18,9 +18,12 @@ if CommandLine.arguments.contains("portraits") { SetupArt.render(to: work); exit
 
 /// Bip en 3D sur fond transparent, dans un carré dont ses pieds touchent presque le bas.
 final class Studio {
-    private let bip = Bip3D()!, renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
+    private let bip: Bip3D, renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
+    private let aim: CGFloat        // le milieu de l'image, en points à côté de lui : Ronin et Omega tiennent quelque chose loin d'eux
     var now = 1.0
-    init() {
+    init(_ who: Hero = .bip) {
+        bip = Bip3D(who)!
+        aim = who == .ronin || who == .omega ? 16 : 0
         bip.layout(size: NSSize(width: 250, height: 216), unit: 8, feetPad: 19, scale: 2)
         renderer.scene = bip.scene
         renderer.pointOfView = bip.cameraNode
@@ -41,14 +44,14 @@ final class Studio {
         let img = renderer.snapshot(atTime: now, with: CGSize(width: 1000, height: 864), antialiasingMode: .multisampling4X)
         let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil)!
         let w = CGFloat(cg.width), h = CGFloat(cg.height), side = h * 0.78
-        return cg.cropping(to: CGRect(x: (w - side) / 2, y: h - side, width: side, height: side).integral)!
+        return cg.cropping(to: CGRect(x: (w - side) / 2 + aim * w / 250, y: h - side, width: side, height: side).integral)!
     }
 }
 
 /// Une humeur de l'installateur, jouée comme il la joue.
-func mood(_ m: SetupMood, _ seconds: Double, warm: Double = 1.5, from before: SetupMood? = nil, hop: CGFloat = 0,
+func mood(_ m: SetupMood, _ seconds: Double, who: Hero = .bip, warm: Double = 1.5, from before: SetupMood? = nil, hop: CGFloat = 0,
           _ edit: @escaping (inout Bip3DFrame) -> Void = { _ in }) -> [CGImage] {
-    let s = Studio()
+    let s = Studio(who)
     var d = SetupBipDirector(unit: 8), start: Double?
     d.set(before ?? m, now: s.now, hop: false)
     return s.film(seconds, warm: warm) { now in
@@ -123,7 +126,7 @@ struct Tile: View {
     }
 }
 
-struct Hero: View {
+struct Banner: View {
     let shot: CGImage
     var body: some View {
         ZStack {
@@ -289,7 +292,7 @@ MainActor.assumeIsolated {
 
     if words {
         try! FileManager.default.createDirectory(atPath: "\(out)/\(lang)", withIntermediateDirectories: true)
-        animate("\(lang)/accueil", mood(.hello, 4.5, warm: 2, from: .calm)) { s, _ in Hero(shot: s) }
+        animate("\(lang)/accueil", mood(.hello, 4.5, warm: 2, from: .calm)) { s, _ in Banner(shot: s) }
         SetupAssistant.preview(to: made)
         save(draw(Download()), "\(out)/\(lang)/telecharger.png")
         save(draw(Blocked(icon: icon)), "\(out)/\(lang)/etape-2.png")
@@ -314,5 +317,9 @@ MainActor.assumeIsolated {
         f.pose.legs = 3; f.pose.eyes = .wide; f.pose.leftArm = -2; f.pose.rightArm = -2
         f.lift = 26 + 7 * sin(CGFloat(f.now) * .pi); f.mood.mouth = .o
     }) { s, _ in Tile(shot: s, top: Color(0xE6F3FF), bottom: Color(0xB5D8F8), size: small) }
+    // Les personnages : chacun au travail, à sa façon.
+    for (who, top, bottom) in [(Hero.bip, 0xFFEFE6, 0xF8C9AE), (.ronin, 0xEDEBFF, 0xC3BDF4), (.rivet, 0xE6F3FF, 0xB5D8F8), (.omega, 0xFFEDF2, 0xFBC4D3)] as [(Hero, UInt32, UInt32)] {
+        animate("perso-\(who.rawValue)", mood(.coding, 3.9, who: who, warm: 3)) { s, _ in Tile(shot: s, top: Color(top), bottom: Color(bottom), size: small) }
+    }
     animate("secoue", pose(.idle, 2.99) { f in f.mood.dizzy = true; f.mood.mouth = .wavy }) { s, _ in Tile(shot: s, top: Color(0xFFF6DC), bottom: Color(0xFFD98A), size: small) }
 }

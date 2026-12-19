@@ -69,7 +69,7 @@ Bip n'a pas d'icône dans le Dock : il se contrôle depuis son icône dans la ba
 ## Tests et publication
 
 ```bash
-./tests/run.sh                    # toutes les séries, environ 5 minutes
+./tests/run.sh                    # toutes les séries, environ 7 minutes
 ./tests/run.sh sessions limites   # seulement celles-ci
 ```
 
@@ -79,6 +79,7 @@ Un Bip d'essai à part, fait du vrai code : son port, ses réglages en mémoire,
 - `limites` : les limites d'usage du menu, avec un faux Claude Code.
 - `sessions` : menu, trajets, cartes autorisées et refusées, écran verrouillé, balade.
 - `cachette` : coups d'œil, bulles collées à lui, vidéo en plein écran.
+- `personnages` : le choix dans le menu, et pour chacun sa taille, ses coins, ses cachettes, ses bulles et ses phrases.
 
 `tests/preparer.py` détourne ce qui toucherait au Mac (souris, réglages, fenêtres ouvertes). Si le code qu'il cherche a changé, il s'arrête et dit lequel.
 
@@ -92,15 +93,16 @@ Le README est en anglais (`README.md`) et en français (`README.fr.md`) : un cha
 
 ## Personnaliser
 
-- Phrases et textes : `Sources/Lang/French.swift` et `Sources/Lang/English.swift`
-- Ajouter une langue : copier `English.swift`, tout traduire, ajouter la langue dans `Language` (`Sources/Lang/Texts.swift`) et son code dans `CFBundleLocalizations` (`Info.plist`). Le compilateur refuse une traduction incomplète.
-- Couleurs : `Palette` dans `Sources/Sprite.swift`
+- Textes : `Sources/Lang/French.swift` et `Sources/Lang/English.swift` ; ce que dit chaque personnage : `FrenchVoices.swift` et `EnglishVoices.swift`, à côté
+- Ajouter une langue : copier `English.swift` et `EnglishVoices.swift`, tout traduire, ajouter la langue dans `Language` (`Sources/Lang/Texts.swift`) et son code dans `CFBundleLocalizations` (`Info.plist`). Le compilateur refuse une traduction incomplète.
+- Ajouter un personnage : un cas dans `Hero` (`Sources/Hero.swift`) avec ses mesures (`Build` : sa tête, sa largeur, jusqu'où il se cache derrière un bord), une classe `HeroRig` qui le construit et l'anime (`HeroRonin.swift`, `HeroRivet.swift` et `HeroOmega.swift` servent d'exemples, `HeroKit.swift` a les formes et les matières), et sa voix dans chaque langue. Le compilateur réclame ce qui manque ; le menu et les essais le prennent tout seuls
+- Couleurs de Bip : `Palette` dans `Sources/Sprite.swift`
 - Dessin du bot (grille 14 × 9) : `Sprite.draw` dans `Sources/Sprite.swift`
 - Comportements et probabilités : `nextActivity` dans `Sources/Bot.swift` (ce qu'il a choisi parmi ses trois derniers choix, hors repos, est trois fois moins probable)
 
 Relance `./build.sh` après chaque modification (Botsitter Debug), puis `./release.sh` une fois la pull request fusionnée (Botsitter).
 
-Aperçu de toutes les poses : `~/Applications/Botsitter.app/Contents/MacOS/Botsitter --preview poses.png` (3D, course et regard vers le haut compris : `--snapshot3d poses3d.png` ; émotions avant / après : `--emotions3d dossier`)
+Aperçu de toutes les poses : `~/Applications/Botsitter.app/Contents/MacOS/Botsitter --preview poses.png` (3D, course et regard vers le haut compris : `--snapshot3d poses3d.png`, suivi de `ronin`, `rivet` ou `omega` pour un autre ; émotions avant / après : `--emotions3d dossier`)
 
 ## Consommation
 
@@ -113,6 +115,8 @@ Bip ne dessine une image que quand il bouge vraiment à l'écran (plus d'un demi
 Mesuré sur M3 Pro. Bip entier, écran verrouillé : 34 Mo, 0,1 % d'un cœur (0,2 % pendant que des sessions Claude envoient leurs événements). La 3D seule, sur un banc d'essai : 158 Mo en codant (211 avant), au repos 80 Mo en moyenne souris loin (157 souris près), 57 Mo endormi (le pilote graphique rend sa mémoire une seconde après la dernière image : moins il dessine, plus souvent il la rend), GPU 0,6 % en codant, 0,04 % au repos souris loin, 0 endormi. Style Pixel : environ 2 % d'un cœur, 35 Mo ; il garde en mémoire ses 64 dernières poses dessinées, pas plus (9 Mo à la taille par défaut, 37 Mo en Énorme ; sans limite, elles montaient jusqu'à 86 Mo, 340 Mo en Énorme, puis étaient toutes redessinées d'un coup), la tête qui tourne comprise (une cinquantaine de dessins, au lieu d'un nouveau à chaque tour). Chaque image affichée coûte aussi un peu au compositeur de macOS (WindowServer), d'où le rendu adaptatif.
 
 Au repos, ses clignements étaient l'essentiel de ce que la 3D dessinait : chacun réveillait le pilote graphique, qui gardait alors une quarantaine de Mo de plus (mesuré : 120 Mo en clignant, 80 sans). Maintenant, dès qu'il est immobile depuis une seconde, ses yeux fermés sont dessinés une fois hors écran, par une seconde caméra qui voit des yeux fermés là où la première voit les yeux ouverts, et gardés en petite image posée sur ses yeux (la paupière). Un clignement ne fait plus que la montrer 0,13 s, sans rien dessiner : 74 Mo en moyenne au repos, aucune image 3D, et le même clignement à l'œil. Dès que quelque chose d'autre bouge, la paupière est oubliée et il cligne en 3D comme avant. `rendu.clignements_sans_3d` de `/state` les compte.
+
+Les autres personnages suivent les mêmes règles : rien n'est dessiné quand rien de leur corps ne bouge, flotter ne redessine rien (macOS déplace l'image), et ce qui peut durer (une commande, Claude qui t'attend) vient par petites touches espacées. Mesuré sur l'app installée pendant que Claude travaille, l'esquive coupée : Bip 1,9 % d'un cœur, Omega 2,9 %, Ronin 3,1 %, Rivet 3,5 %. La 3D seule, sur un banc d'essai : au repos, autant que Bip (1 ms de processeur par seconde) ; endormis, aucune image.
 
 Une bulle réduite en pastille ne touche son verre (teinte, arrondi, texte) que quand ce qu'elle montre change vraiment : une session qui enchaîne les outils ne le fait pas recalculer (compteurs dans `verre` de `/state` ; `matiere` : passages du flou au verre).
 

@@ -38,8 +38,8 @@ for n, name, want in ((1, 'Danse', 'dance'), (2, 'Code', 'code'), (3, 'Dodo', 's
     bip('tile', n); check(f'« {name} »', until(lambda: act() == want, 5), act())
 bip('tile', 3); check('« Réveil »', until(lambda: act() != 'sleep', 5), act())
 bip('tile', 4); check('« Parle »', bool(until(lambda: bip('bot')['parole'], 4)), bip('bot')['parole'])
-for size in (2, 1): check(f'taille {size + 1}', bip('segment', size, 0) == 'ok')
-check('style Pixel, puis 3D', bip('segment', 1, 1) == 'ok' and act() != '' and bip('segment', 0, 1) == 'ok')
+for size in (2, 1): check(f'taille {size + 1}', bip('segment', size, 1) == 'ok')
+check('style Pixel, puis 3D', bip('segment', 1, 2) == 'ok' and act() != '' and bip('segment', 0, 2) == 'ok')
 bip('item', 'English'); check('en anglais', bip.item('Bip talks') is not None or bip.item('Quit Bip') is not None)
 bip('item', 'Français'); check('retour au français', bip.item('Quitter Botsitter') is not None)
 

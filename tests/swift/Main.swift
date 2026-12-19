@@ -9,7 +9,7 @@ for home in [NSHomeDirectory(), FileManager.default.homeDirectoryForCurrentUser.
 
 var opened: [String] = []
 func tReveal(bundleID: String?, tty: String?) { opened.append("\(bundleID ?? "?") \(tty ?? "-")") }
-func tOpen(_ url: URL) { opened.append(url.absoluteString) }
+@discardableResult func tOpen(_ url: URL) -> Bool { opened.append(url.absoluteString); return true }
 
 let d = TestDefaults.shared
 d.set(true, forKey: "setupDone"); d.set(false, forKey: "sound"); d.set(false, forKey: "dodge"); d.set(true, forKey: "claudeCodeOffered")

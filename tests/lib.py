@@ -84,8 +84,9 @@ class Bip:
 # Une session Claude, jouée par le vrai script des hooks.
 def sid(i): return f'essai-{i}-{N}'
 
-def hook(i, event, **more):
-    subprocess.run(['/bin/bash', HOME + '/.bip/bip-hook.sh'], text=True, env=ENV,
+def hook(i, event, app=None, **more):
+    """app : l'identifiant de l'app où la session tourne (Terminal, l'app Claude…)."""
+    subprocess.run(['/bin/bash', HOME + '/.bip/bip-hook.sh'], text=True, env=ENV | (dict(__CFBundleIdentifier=app) if app else {}),
                    input=json.dumps(dict(session_id=sid(i), hook_event_name=event, cwd=f'/tmp/projet{i}', **more)))
 
 def ask(i, wait=40):

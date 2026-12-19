@@ -78,6 +78,7 @@ Un Bip d'essai à part, fait du vrai code : son port, ses réglages en mémoire,
 - `mise-a-jour` : l'avis de nouvelle version, avec un faux GitHub.
 - `limites` : les limites d'usage du menu, avec un faux Claude Code.
 - `sessions` : menu, trajets, cartes autorisées et refusées, écran verrouillé, balade.
+- `viens` : « Viens ici », la poursuite, le clic qui l'envoie dans un coin, le retour sans clic.
 - `cachette` : coups d'œil, bulles en arc autour de lui, vidéo en plein écran.
 - `personnages` : le choix dans le menu, et pour chacun sa taille, ses coins, ses cachettes, ses bulles et ses phrases.
 

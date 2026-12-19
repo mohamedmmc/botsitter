@@ -59,6 +59,7 @@ struct Voice {
 protocol Texts {
     // MARK: Menu
     var comeHere: String { get }
+    var clickMe: String { get }
     var dance: String { get }
     var code: String { get }
     var nap: String { get }

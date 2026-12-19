@@ -9,7 +9,14 @@ extension AppDelegate {
 
 //// Bot.swift
 var tMouse = CGPoint(x: -5000, y: -5000), tPressed = 0      // la souris des essais, jamais la vraie
-func tIdle(_ s: CGEventSourceStateID, eventType: CGEventType) -> Double { eventType == .keyDown ? 1e5 : 0 }
+var tClicked = -1e6                                         // quand le dernier clic a eu lieu
+func tIdle(_ s: CGEventSourceStateID, eventType: CGEventType) -> Double {
+    switch eventType {
+    case .keyDown: return 1e5
+    case .leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp: return CACurrentMediaTime() - tClicked
+    default: return 0
+    }
+}
 extension Bot {
     var tWindow: NSWindow { window }
     var tStack: BubbleStack { stack }

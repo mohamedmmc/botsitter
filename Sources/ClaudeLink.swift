@@ -2217,19 +2217,33 @@ final class ClaudeLink {
 
     func open(sessionID: String) {
         guard let s = sessions[sessionID] else { return }
-        Self.reveal(bundleID: s.appBundleID, tty: s.tty)
+        show(s)
     }
 
     /// Bring forward the window of the session that needs the user (or the latest one).
     func openMostRelevant() {
-        let s = orderedSessions.first { $0.state == .waiting } ?? orderedSessions.first
-        Self.reveal(bundleID: s?.appBundleID, tty: s?.tty)
+        show(orderedSessions.first { $0.state == .waiting } ?? orderedSessions.first)
+    }
+
+    /// The Claude app holds all its sessions in one window: brought forward alone, it stays on the one it was
+    /// showing. Its own link shows the right one, whether the app is in front, in full screen or behind. No link
+    /// (a session it doesn't have, or that you archived): the app alone, like before.
+    private func show(_ s: ClaudeSession?) {
+        guard let s, s.appBundleID == DesktopSession.app else { return Self.reveal(bundleID: s?.appBundleID, tty: s?.tty) }
+        let id = s.id
+        DispatchQueue.global(qos: .userInitiated).async {
+            let link = DesktopSession.link(to: id)
+            DispatchQueue.main.async {
+                if let link, NSWorkspace.shared.open(link) { return }
+                Self.reveal(bundleID: DesktopSession.app, tty: nil)
+            }
+        }
     }
 
     /// Terminal and iTerm2: the tab of the session itself (its terminal, sent by the hook), through AppleScript.
     /// macOS asks you once whether Bip may do so; refused, or the tab is gone, the app alone comes forward.
-    /// Anywhere else (the Claude app, VS Code…): the app. VS Code has a link that resumes a session, but its
-    /// documentation doesn't promise it finds the one already open (it may start a new conversation instead).
+    /// Anywhere else (VS Code…): the app. VS Code has a link that resumes a session, but its documentation
+    /// doesn't promise it finds the one already open (it may start a new conversation instead).
     static func reveal(bundleID: String?, tty: String?) {
         guard let tty, let id = bundleID, let script = tabScript[id] else { return activate(bundleID: bundleID) }
         let p = Process()
@@ -2291,7 +2305,7 @@ final class ClaudeLink {
     ]
 
     static func activate(bundleID: String?) {
-        let id = bundleID ?? "com.anthropic.claudefordesktop"
+        let id = bundleID ?? DesktopSession.app
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return }
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }

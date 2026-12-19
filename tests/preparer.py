@@ -19,6 +19,7 @@ ENV = 'ProcessInfo.processInfo.environment'
 # Son propre port, et aucune fenêtre ni page ouverte : seulement notées (commande « opened »).
 swap('ClaudeLink.swift', 'static let port: UInt16 = 47823', f'static var port = UInt16({ENV}["PORT"]!)!')
 swap('ClaudeLink.swift', 'Self.reveal(bundleID', 'tReveal(bundleID')
+swap('ClaudeLink.swift', 'NSWorkspace.shared.open(', 'tOpen(')
 swap('App.swift', 'NSWorkspace.shared.open(', 'tOpen(')
 # La souris et l'écran des essais, pas les vrais. « Réduire les animations » : seulement quand un essai le demande
 # (les Mac de GitHub l'ont toujours activé).

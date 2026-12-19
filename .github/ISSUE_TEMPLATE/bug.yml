@@ -1,0 +1,35 @@
+name: Report a problem / Signaler un problème
+description: Botsitter crashes, gets something wrong or is in your way. / Botsitter plante, se trompe ou te gêne.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form is **public**: leave out commands, project names and screenshots you wouldn't show to anyone.
+        Ce formulaire est **public** : n'y mets ni commande, ni nom de projet, ni capture que tu ne montrerais pas à tout le monde.
+  - type: textarea
+    id: probleme
+    attributes:
+      label: What happened? / Que s'est-il passé ?
+      description: What you were doing, what you expected, what Bip did. / Ce que tu faisais, ce que tu attendais, ce que Bip a fait.
+    validations:
+      required: true
+  - type: input
+    id: bip
+    attributes:
+      label: Botsitter version / Version de Botsitter
+      description: At the top of his menu. / En haut de son menu.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS
+      placeholder: "26.4"
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac
+      placeholder: MacBook Air M2, 2 displays / 2 écrans

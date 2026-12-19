@@ -1,0 +1,149 @@
+<p align="right"><b>English</b> · <a href="README.fr.md">Français</a></p>
+
+<p align="center">
+  <img src="docs/images/en/accueil.webp" width="840" alt="Botsitter: the tiny robot who babysits Claude so you don't have to">
+</p>
+
+<p align="center">
+  <a href="https://github.com/mohamedmmc/botsitter/releases/latest/download/Botsitter.dmg"><img src="docs/images/en/telecharger.webp" width="290" alt="Download Botsitter"></a>
+  <br>
+  <sub>Free · Mac with Apple silicon (M1 or later) · macOS 13 or later</sub>
+</p>
+
+## 👋 Meet Bip
+
+Bip lives in a corner of your screen and keeps an eye on **Claude Code**. Go do something else: one glance at him tells you how it's going.
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/images/travaille.webp" alt="Bip types on his laptop"><br><b>He's typing</b><br>Claude is working.</td>
+    <td align="center" width="50%"><img src="docs/images/attend.webp" alt="Bip raises his hand"><br><b>He raises his hand</b><br>Claude needs you.</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/fini.webp" alt="Bip dances under confetti"><br><b>He's partying</b><br>Claude is done!</td>
+    <td align="center"><img src="docs/images/dodo.webp" alt="Bip is asleep"><br><b>He's napping</b><br>Nothing going on.</td>
+  </tr>
+</table>
+
+## 💬 Answer in one click
+
+Claude wants to run a command? Bip shows you which one. Click **Allow** or **Deny** without leaving what you're doing.
+
+<p align="center">
+  <img src="docs/images/en/carte.webp" width="640" alt="Bip raises his hand next to a card with two buttons, Deny and Allow">
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/images/en/bulle.webp" alt="An open bubble next to Bip: Fix the cart bug, editing cart.js"><br><b>Hover over a bubble</b><br>See what Claude is doing.</td>
+    <td align="center" width="50%"><img src="docs/images/en/menu.webp" alt="Bip's menu: his actions, your Claude sessions and your usage limits"><br><b>Right-click Bip</b><br>Sessions, limits, settings: it's all there.</td>
+  </tr>
+</table>
+
+## 🚀 Install in 3 steps
+
+### 1. Paste this in Terminal
+
+```bash
+curl -fL -o /tmp/Botsitter.dmg https://github.com/mohamedmmc/botsitter/releases/latest/download/Botsitter.dmg && open /tmp/Botsitter.dmg
+```
+
+It downloads Botsitter and opens it. Not a Terminal person? See [below](#-questions).
+
+### 2. Double-click **Install Botsitter**
+
+<p align="center"><img src="docs/images/etape-1.webp" width="840" alt="The Botsitter window, with the Install Botsitter icon to double-click"></p>
+
+### 3. Let Bip guide you
+
+He moves in, connects to Claude Code and explains every step.
+
+<p align="center"><img src="docs/images/en/etape-3.webp" width="840" alt="The installer, with Bip saying hello"></p>
+
+🎉 **That's it!** Bip shows up in the corner of your screen.
+
+## 🎈 Play with him
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="docs/images/caresse.webp" alt="Bip with heart eyes"><br><b>Pet him</b><br>Rest your mouse on him.</td>
+    <td align="center" width="25%"><img src="docs/images/danse.webp" alt="Bip dances"><br><b>Make him dance</b><br>Double-click him.</td>
+    <td align="center" width="25%"><img src="docs/images/glisse.webp" alt="Bip, lifted off the ground"><br><b>Move him</b><br>Drag him around.</td>
+    <td align="center" width="25%"><img src="docs/images/secoue.webp" alt="Bip is dizzy"><br><b>Shake him</b><br>He gets dizzy!</td>
+  </tr>
+</table>
+
+## ❓ Questions
+
+<details>
+<summary><b>Can I install it without Terminal?</b></summary>
+<br>
+
+Yes. [Download Botsitter](https://github.com/mohamedmmc/botsitter/releases/latest/download/Botsitter.dmg), open the file and double-click **Install Botsitter**. Your Mac blocks it the first time, because it isn't signed by Apple:
+
+1. Click **Done**.
+2. Go to **System Settings › Privacy & Security**, scroll all the way down and click **Open Anyway**.
+3. Confirm, with your password if your Mac asks for it.
+
+<p align="center"><img src="docs/images/en/etape-2.webp" width="840" alt="1: click Done. 2: in Privacy & Security, click Open Anyway"></p>
+</details>
+
+<details>
+<summary><b>Bip disappeared!</b></summary>
+<br>
+
+When he's in your way, he tucks himself behind the edge of the screen and peeks out now and then. During a full-screen video he leaves completely, then comes back.
+
+To call him: click his icon in the menu bar, then **Come here**.
+</details>
+
+<details>
+<summary><b>Why does he ask for two permissions?</b></summary>
+<br>
+
+- **Input Monitoring**: to run along with you when you switch desktops. He follows that gesture, not what you type.
+- **Screen Recording**: to see if he's covering something, and move over. He only looks right beneath himself, and never keeps or sends anything.
+</details>
+
+<details>
+<summary><b>Does he send my data anywhere?</b></summary>
+<br>
+
+No. What your Claude sessions tell Bip stays on your Mac. Once a day, he just asks GitHub for the number of the latest version. You can turn that off in his menu › **Settings** › **Check for updates**.
+</details>
+
+<details>
+<summary><b>How do I update?</b></summary>
+<br>
+
+Bip tells you. Click **Download Botsitter…** in his menu, or paste the line from step 1 again. Double-click **Install Botsitter**, then click **Update**. Your settings are kept.
+</details>
+
+<details>
+<summary><b>How do I uninstall it?</b></summary>
+<br>
+
+1. Right-click Bip › **Settings**: click **Disconnect from Claude Code** and uncheck **Open at login**.
+2. Click **Quit Botsitter**.
+3. Move **Botsitter** to the Trash, from your Applications folder.
+
+To leave nothing behind, also delete the `~/.bip` folder, run `defaults delete local.bip.desktopbot` in Terminal, and remove Botsitter from System Settings › Privacy & Security.
+</details>
+
+<details>
+<summary><b>Will it work on my Mac?</b></summary>
+<br>
+
+You need Apple silicon (M1 or later) and macOS 13 or later. Botsitter is tested on macOS 26. It should work on older versions, but that hasn't been checked yet: [let us know](https://github.com/mohamedmmc/botsitter/issues/new?template=bug.yml)!
+</details>
+
+**Something wrong?** In Bip's menu › **Settings** › **Report a problem…**, or [here](https://github.com/mohamedmmc/botsitter/issues/new?template=bug.yml).
+
+## 🔧 For the curious
+
+- [Everything Bip can do](docs/details.md) (in French)
+- [Build, test and change Botsitter](docs/developper.md) (in French)
+
+Botsitter is under the [MIT](LICENSE) license: use it, change it and share it, as long as you keep the author's name.
+
+<sub>An independent project, not affiliated with Anthropic. Claude is a trademark of Anthropic.</sub>

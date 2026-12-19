@@ -1,0 +1,3481 @@
+import AppKit
+
+struct Particle {
+    enum Kind: Hashable { case heart, bang, z(big: Bool), note(String), code(String) }
+    var kind: Kind
+    var x: CGFloat          // relative to the feet, flipped (negative = up)
+    var y: CGFloat
+    var vx: CGFloat
+    var vy: CGFloat
+    var age: CGFloat = 0
+    var life: CGFloat
+}
+
+/// Transparent, borderless, non-activating window that follows the bot around.
+final class BotPanel: NSPanel {
+    func configure() {
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        level = .floating
+        // On every desktop, standing still while they slide past during a three-finger swipe.
+        // No .fullScreenAuxiliary, yet macOS 26 still shows this non-activating panel over full-screen apps.
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        isMovable = false
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        ignoresMouseEvents = true
+        animationBehavior = .none
+    }
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
+
+/// Layer-hosting view: every frame only moves cached images around (cheap on CPU).
+final class BotView: NSView {
+    weak var bot: Bot?
+    let shadowLayer = CALayer()
+    let spriteLayer = CALayer()
+    let bubbleLayer = CALayer()
+    let debugTag = Variant.makeTag()        // any Bip not built from main: « DEBUG » under his feet
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        let root = CALayer()
+        layer = root
+        wantsLayer = true
+        for l in [shadowLayer, spriteLayer, bubbleLayer] {
+            l.magnificationFilter = .nearest
+            root.addSublayer(l)
+        }
+        if let t = debugTag { root.addSublayer(t) }
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { bot?.mouseDown(event) }
+    override func mouseDragged(with event: NSEvent) { bot?.mouseDragged(event) }
+    override func mouseUp(with event: NSEvent) { bot?.mouseUp(event) }
+    override func rightMouseDown(with event: NSEvent) { bot?.rightMouseDown(event) }
+}
+
+private struct RenderSig: Equatable {
+    var pose: Pose
+    var jump: CGFloat
+    var bubble: String?
+    var bubbleAlpha: CGFloat
+    var unit: CGFloat
+    var bubbleWindow: CGPoint       // while he speaks: his window's place (the speech is kept on his screen)
+    var bubbleSpot: CGRect?         // while he speaks: where, when the column of bubbles is in the way
+}
+
+/// The bot: position, brain (what it is doing), animation and input.
+final class Bot: NSObject {
+    enum Act { case idle, walk, sleep, dance, code, wave, look, think, dragged, stretch, alert, oops, peek }
+    enum ClaudeMode { case idle, working, waiting }
+    enum Style: String { case pixel, threeD = "3d" }
+
+    /// Set by ClaudeLink from all Claude Code sessions.
+    var claudeMode: ClaudeMode = .idle {
+        didSet { if claudeMode != oldValue { claudeModeChanged(); followVideo() } }
+    }
+    /// What Claude is doing at the moment (set by ClaudeLink from the last tool): how Bip works at his laptop.
+    enum ClaudeTool { case edit, read, run, web, other }
+    var claudeTool: ClaudeTool = .edit
+    /// What happened in Claude while you were away (set by ClaudeLink), said when Bip welcomes you back.
+    /// Given how long you were away, in seconds; nil when there is nothing to tell.
+    var claudeAwayNote: ((_ away: TimeInterval) -> String?)?
+    var soundEnabled = true
+    /// No sound while a macOS Focus is on (only once you allowed Bip to know, see `Focus`).
+    var quietInFocus = false
+    /// The last request's sound: played, or why not (`/state` → `son_alerte`).
+    private(set) var alertSound = "aucun"
+    var onAlertClick: (() -> Void)?
+
+    private(set) var unit: CGFloat
+    private(set) var onTop = true
+    private(set) var act: Act = .idle
+    var bubblesEnabled = true { didSet { if !bubblesEnabled { bubble = nil } } }
+    var menuProvider: (() -> NSMenu)?
+    /// Off (default): Bip stays where you put him. On: he roams the screen like before.
+    var wander = false {
+        didSet {
+            if wander { dodge = nil; hide = nil; slide = nil }      // roaming: he has no spot to keep clear
+            // Back to his corner within a second, whatever he was doing out there: working for Claude, he would stay
+            // in the middle of the screen until the work ends.
+            if !wander, !followCursor, ![.dragged, .alert, .oops].contains(act) { start(.idle, CACurrentMediaTime(), 1) }
+            updateScrollWatch()
+        }
+    }
+    /// He moves aside when he covers something (text, a picture…) in the window behind him.
+    var dodgeEnabled = true {
+        didSet {
+            if !dodgeEnabled { checkAt = .infinity; if dodge != nil { comeBackHome() } }
+            updateScrollWatch()
+        }
+    }
+    var onHomeChanged: ((CGPoint) -> Void)?
+    var onSessionClick: ((String) -> Void)?
+    /// Allow / Deny on a session's card: session, request, allowed?
+    var onSessionAnswer: ((String, UUID, Bool) -> Void)?
+
+    let window: BotPanel
+    let view: BotView
+    private let container = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+    private let speech = SpeechPill()
+    /// Where his words go when they would come over his session bubbles (see `placeSpeech`), nil above his head.
+    private var speechSpot: NSRect?
+    private var speechFor: (text: String, rows: [NSRect], head: NSPoint)?
+    private let stack = BubbleStack(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+    private var home: CGPoint?
+    private var bubbleSide: CGFloat = -1
+    private var winAlpha: CGFloat = 1
+    private var bodyAlpha: CGFloat = 1
+    private var pressWasDown = false
+    private var pressOutside = false
+    private var pressStart = CGPoint.zero
+    /// macOS › Accessibility › Reduce motion, followed live: no confetti, no hop, no run, nothing that slides. His
+    /// looks, his raised hand, his bubbles and his words stay.
+    private(set) var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    private(set) var style: Style = .pixel
+    private var bip3D: Bip3D?
+    private var last3D: Double = 0
+
+    // Brain
+    private var pos = CGPoint.zero          // feet centre, screen coordinates
+    private var actStart: Double = 0
+    private var actEnd: Double = 0
+    private var target: CGPoint?
+    private var walkDir = CGPoint(x: 1, y: 0)
+    private var running = false
+    private var followCursor = false
+    private var followCorner = false        // "Come here": runs to the corner nearest the pointer, wherever it goes
+    private var called = false              // "Come here", roaming: on his way to the pointer, whatever is on show
+    private var greetOnArrive = false
+    private var wakeOnAnyInput = false
+    /// Asleep (in his corner, or behind his edge: `hideNap`), with nobody at the Mac for `unwatchedAfter` (no key,
+    /// click or pointer move). Nobody to see his breath or his z: he holds still, no z floats up, and his loop
+    /// ticks 4 times a second, still enough to wake him at your first touch (see `updateBrain`).
+    private var dozing = false
+    private var asleep: Bool { act == .sleep || (act == .peek && hideNap) }
+    private static let unwatchedAfter = 300.0
+    private var alertOnArrive = false
+    private var alertText = ""
+    private var alertAcknowledged = false
+    private var lastAlertSay: Double = 0
+    private var lastClaudeBubble: Double = 0
+    private var pendingClaudeText: String?
+    /// His last three choices in `nextActivity`: a third as likely to come again (see `pick`).
+    private var recentChoices: [String] = []
+    /// A quick look somewhere for a moment (a bubble that just changed, the screen when you switch apps):
+    /// only where his eyes go, while he rests.
+    private var glance: (x: CGFloat, y: CGFloat, until: Double)?
+    private var lastGlance: Double = -10
+    private var bubbleStates: [String: BubbleModel.State] = [:]
+    /// When you usually start and stop your day (learned): his coffee, his nights, his evening yawns.
+    private var rhythm = Rhythm()
+    private var lastMinute: Double = 0
+    /// His slow mood (energy, affection): it shifts what he picks next, never adds an animation.
+    private var mood = Mood()
+    private var lastParty: Double = -1
+    /// A party due while you were away: it waits for your return, however short your absence (see `cameBack`).
+    private var partyOwed = false
+    private var waitMinutes = 0             // minutes Claude has been waiting for you, while you were there
+    /// What last changed his mood (not petting, not the slow drift), for `GET /state`.
+    private var moodLog: [String] = []
+    private var boredFor: Double = -1       // the `lastExcite` whose lull already cost him some energy
+    private var hideHurt = false            // this hiding already cost him some affection
+    /// You at the Mac, or away since when (see `Presence`), from your last input even if it came before launch.
+    private var presence = Presence(idle: Bot.anyInput.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) } ?? 0)
+    /// Your last return after a long absence, and what he did then (for `GET /state`).
+    private var lastReturn: (at: Date, away: TimeInterval, did: String)?
+    /// Quiet mode (see `quietReason`): seconds in a row with a key pressed in the last one.
+    private var typingRun = 0
+    /// The app in front when it is in full screen: then, and only then, a video may be playing over the whole screen.
+    private var fullScreenApp: String? { didSet { updateVideoWatch() } }
+    private let video = VideoWatch()
+    private var videoMark: VideoMark?
+    /// You clicked the mark over the video: he is out for the card, until it is answered or put away.
+    private var videoCard = false
+    private static let filmWhy = "vidéo en plein écran"
+    /// A video plays in full screen on his screen: he and his bubbles are gone until it stops. (On the desktop, under
+    /// the windows, it covers him already.)
+    private var filmAway: Bool { video.playing && onTop && !videoCard && !isDragging }
+    private var fullScreenCheck = 0
+    private var beatIndex = -1
+
+    // Animation
+    private var jumpH: CGFloat = 0
+    private var jumpV: CGFloat = 0
+    private var facing: CGFloat = 1
+    private var lookX: CGFloat = 0
+    private var lookY: CGFloat = 0
+    private var lookTarget: CGFloat = 0
+    private var nextLookChange: Double = 0
+    private var nextBlink: Double = 0
+    private var blinkUntil: Double = 0
+    /// The eyes the current blink closes (for the 3D, which can blink without drawing), nil when not blinking.
+    private var blinkOf: EyeStyle?
+    private var pose = Pose()
+    private var bubble: (text: String, start: Double, end: Double)?
+    var currentBubble: String? { bubble?.text }
+    private var particles: [Particle] = []
+    private var lastEmit: Double = 0
+    private var lastHeart: Double = 0
+    /// A feeling shown for a moment over what he does (the 3D face: hearts, confetti, spirals, a mug…).
+    enum Feeling: String { case hearts, party, dizzy, yawn, coffee, sulk }
+    private(set) var feeling: Feeling?
+    private var sulkDir: CGFloat = 1             // sulking: the way he turns (away from the pointer)
+    private var lastExcite: Double = 0           // last time something happened to him (bored after a while)
+    /// Hiding: seconds spent hidden while you were there to see it (your absence doesn't count, and your
+    /// return starts it again). It makes him sulk and costs him a little affection.
+    private var hideSeen: Double = 0
+    private var lastPresenceTick: Double = 0
+    /// Hiding, you away and Claude resting: he naps where he is, behind his edge, until you are back.
+    private var hideNap = false { didSet { if !hideNap { napAsked = false } } }
+    /// That nap was asked for (menu): it goes on with you there, until Claude needs you or starts again.
+    private var napAsked = false
+    /// Hiding, you are back after a long absence: he peeks out with heart eyes until then.
+    private var hideWelcomeUntil: Double = 0
+    private var coffeeDay = UserDefaults.standard.string(forKey: "coffeeDay") ?? ""
+    // Shaking him while he is held makes him dizzy.
+    private var shake: CGFloat = 0
+    private var shakeDir = CGPoint.zero
+    private var lastDrag: (at: Double, p: CGPoint) = (0, .zero)
+    private var dragVel = CGPoint.zero      // points per second, smoothed: a throw picks the corner he flies to
+    private var dizzyFromDrag = false
+    // Lot animation.
+    /// Claude's work, waiting (at most `feelingGrace`) for the feeling under way to end softly.
+    private var pending: (act: Act, duration: Double, at: Double)?
+    /// A wanted jump (a click, a wave): squashed first, off at `at`.
+    private var hopPrep: (strength: CGFloat, at: Double)?
+    private var jumpPeak: CGFloat = 0
+    private var landedAt: Double = -10
+    private var thrownAt: Double = -1           // the throw into his corner being followed (its slide's start)
+    private var landBlow: CGFloat = 0           // for the 3D: a hard landing, once
+    private var walkSpeed: CGFloat = 0          // points per second, ramping up and braking
+    private var walkTop: CGFloat = 1
+    /// A session finished while another works: until then, he looks up from his laptop at its bubble, glad.
+    private var cheerUntil: Double = 0
+    /// Claude needs you: the next little hop towards the card, and the end of the waving that goes with it.
+    private var nudgeAt: Double = .infinity
+    private var nudgeUntil: Double = 0
+    /// At his laptop: what he does there (from `claudeTool`, each kept a moment).
+    private var work: ClaudeTool = .edit
+    private var workSince: Double = 0
+    private var readFix = 0
+    // For the `/test/emo-…` checks: a tool at the laptop (nil: each in turn), Claude waiting.
+    private var testWork: (tool: ClaudeTool?, start: Double, until: Double)?
+    private var testWaitUntil: Double = 0
+    /// Pixel style: the pose drawn (in-between arms, bow, squats), nil when it is `pose` itself.
+    private var pixelShown: Pose?
+    private var pixArm: [CGFloat] = [0, 0], pixArmUntil: [Double] = [0, 0]
+
+    // Input
+    private var mouse = CGPoint.zero
+    private var lastMouseMove: Double = 0
+    private var hoverStart: Double?
+    private var mouseIsDown = false
+    private var isDragging = false
+    private var dragOffset = CGPoint.zero
+    private var dragStart = CGPoint.zero
+
+    private var timer: Timer?
+    private var lastTick: Double = 0
+    /// Seconds since the tick before this one.
+    private var tickGap: Double = 0
+    private var lastClockCheck: Double = 0
+    private var lastHour = -1
+    private var lastSig: RenderSig?
+    private var particlesShown = false
+    private var tickHz: Double = 0
+    private var lastMoving: Double = 0
+    /// The pointer is within 160 points of Bip himself (not of his window, which is much wider).
+    private var pointerNear = false
+    private var lastParticleDraw: Double = 0
+    private var typingNow = true
+    private var typingPhaseEnd: Double = 0
+    private var layerUpdates = 0
+    private var statsStart: Double = 0
+    private var frames3DAtStart = 0
+    /// Screen updates per second, for `GET /state`.
+    private(set) var renderStats: [String: Int] = [:]
+    /// The 3D's Metal layer (see `Bip3D.tightSide`), for `GET /state`; nil in Pixel.
+    var layer3DState: String? { bip3D?.layerState }
+    /// Nobody can see him: the screen is locked, the displays sleep, another user is on the Mac, or a video plays in
+    /// full screen (see `followVideo`). Then he draws nothing and his loop ticks once every two seconds, just to keep
+    /// his day going (sleep, Claude's sessions); the notice that the screen is back sets it going again at once.
+    private(set) var unseen = false
+    private var unseenWhy: Set<String> = []
+    /// The sessions as last heard of meanwhile: their bubbles are brought up to date once, when the screen is back.
+    private var unseenSessions: [BubbleModel]?
+    private var ticks = 0
+    private var scale: CGFloat = 2
+    /// The pixel sprite's latest poses. One image is 143 KB at the default size, 573 KB at the largest, and the
+    /// gaze alone makes 81 poses: kept without a limit (emptied at 600), they took up to 86 MB (340 MB at the
+    /// largest), then were all drawn again. The 64 latest: 9 MB at most (37 MB at the largest).
+    private var poseCache = RecentImages<Pose>(capacity: 64)
+    private var particleCache: [Particle.Kind: (CGImage, CGSize)] = [:]
+    private var shownPose: Pose?
+    private var shownBubble: String?
+    private var particleLayers: [CALayer] = []
+    private var cachedIdle: (at: Double, keys: Double, any: Double) = (0, 0, 0)
+    private let spaces = SpaceWatcher()
+    private var spaceReaction = "aucune"
+    private var fixedSpace: FixedSpace?
+    private var begun = false
+    /// Bip runs on the spot while the desktops slide under him, as on a treadmill, facing the desktop that
+    /// comes in. Followed live from the three-finger swipe itself, in 3D and in Pixel (legs and arms in step,
+    /// eyes on the desktop coming in: `pixRunPhase`).
+    private let swipe = SwipeTracker()
+    private struct DeskRun {
+        var dir: CGFloat = 0            // 1: runs right (fingers to the left), -1: left, 0: towards you
+        var progress: CGFloat = 0       // the swipe, in screen widths (positive: fingers to the left)
+        var tickProgress: CGFloat = 0   // the same at the previous tick
+        var speed: CGFloat = 0          // how fast the desktops slide, screen widths per second
+        var fingers = true              // still on the trackpad
+        var edge = false                // no desktop that way: the slide only rubber-bands
+        var back = false                // macOS slides back to the desktop he came from
+        var until: Double = 0           // once the fingers are up: the slide is over by then
+        var k: CGFloat = 0              // 0...1 into the run pose
+        var rate: CGFloat = 0           // stride cycles per second
+        var x: CGFloat = 0              // drift forwards, in points
+    }
+    private var deskRun: DeskRun?
+    private var pixRunPhase: CGFloat = 0     // Pixel style, running along with a swipe: stride cycles so far
+    /// "Oops, sorry": after a window switch, a look at what is under him (one screenshot, without him).
+    /// Covering something, he moves to the nearest empty spot, or hides past the edge of the screen.
+    private let content = ContentWatch()
+    private var checkAt: Double = .infinity
+    private var checkReason = ""
+    private var checkForced = false
+    private var lastCheck: Double = -10
+    /// Looks in a row that a scroll asked for and that changed nothing (see `scrollGap`).
+    private var idleScrolls = 0
+    private var askedCapture = false
+    private var dodgeLog: [String: Any] = [:]
+    private var dodgeLogAt: Double = 0
+    private var triggers: [String: Int] = [:]     // what asked for a look, for `GET /state`
+    /// Where he stays while his own spot (`home`) is covered: a corner of his screen.
+    private var dodge: CGPoint? {
+        didSet { if dodge != nil, oldValue == nil { dodgeSince = CACurrentMediaTime() } }
+    }
+    /// Out of his corner, when he last looked whether it is free again without being asked (see `lookAgain`).
+    private var lastLookAgain: Double = 0
+    /// No corner free: he slips behind an edge from that corner.
+    private var hide: Hide?
+    private var peekOut = false             // hiding: peeking out right now
+    private var peekNext: Double = 0        // hiding: when to peek out (or back in)
+    private var peekCheer = false           // hiding: this peek is for a Claude session that finished, smiling
+    private var wasRoomBelow = false
+    /// Hiding, the pointer called him out to say hello: once it has gone, he slips back in without a fuss.
+    private var visit: (hide: Hide, asked: Bool)?
+    private var showUntil: Double = 0       // out to do what the menu asked: the end of it (see `fromMenu`)
+    private var lastOver: Double = 0        // last time the pointer was on him
+    private var pointerSpeed: CGFloat = 0   // points per second, smoothed (a pointer passing by does not call him out)
+    private var bubbleHovered = false       // the pointer is on one of his session bubbles
+    private var checkHeld: String?          // a look under him waits: why (see `cardHold`)
+    private var quietHide = false           // the next hiding needs no "I'm hiding" line
+    /// Last time he said how to bring him back from hiding: a hiding without a word says it again in a
+    /// few words, once in 10 minutes (out of a visit of yours, you know already).
+    private var lastHideHint: Double = -.infinity
+    /// A smooth move with legs still (into hiding, a peek, back out, thrown into his corner).
+    private var slide: (from: CGPoint, to: CGPoint, start: Double, duration: Double, easeOut: Bool)?
+    private var dodgeWalk = false           // on his way to `dodge`: arriving does not move his home
+    private var dodgeSpeed: CGFloat = 0
+    /// When he last moved aside from his corner (for `GET /state`).
+    private var dodgeSince: Double = 0
+    /// When he last said sorry in front of each app (bundle id): once is enough for a while.
+    private var oopsByApp: [String: Double] = [:]
+    private var frontApp: String?
+    private var appObservers: [NSObjectProtocol] = []
+    /// His corner on each screen, and which screen is his (see `followScreens`).
+    private var corners = ScreenCorners()
+    /// Three fingers up (Mission Control): he looks up, following the fingers, for as long as it stays
+    /// open; three fingers down: he just lowers his head again.
+    private var lookUp: CGFloat = 0
+    private var lookUpTarget: CGFloat = 0 {
+        didSet { if oldValue > 0.5, lookUpTarget <= 0.5 { mcClosedAt = CACurrentMediaTime() } }
+    }
+    /// When Mission Control last closed (fingers down, a click or Escape). Opened from a full-screen app,
+    /// it shows a plain desktop, then macOS goes back to the app about 0.35 s after it closes: that
+    /// switch is no reason to run.
+    private var mcClosedAt: Double = -10
+    private var vSwipe: (base: CGFloat, ignore: Bool)?
+    private var mcCheckAt: Double = .infinity
+    private var lastSwipeEnd: Double = -10
+    private var swipeLog: [String: Any] = [:]
+    /// Last desktop switch and how Bip reacted, for `GET /state`.
+    var spaceState: [String: Any] {
+        var d = spaces.info
+        d["reaction"] = spaceReaction
+        var g = swipeLog
+        g["suivi_en_direct"] = !swipe.running ? "non (écoute des gestes impossible)"
+            : SwipeTracker.allowed ? "oui" : "non (autorisation manquante)"
+        g["gestes_vus"] = swipe.gestures
+        g["autorisation_surveillance_entree"] = SwipeTracker.allowed ? "oui"
+            : "non : les swipes ne sont vus qu'une fois le bureau arrivé (Réglages › Confidentialité et sécurité › Surveillance de l'entrée)"
+        g["autorisation_accessibilite"] = AXIsProcessTrusted() ? "oui" : "non"
+        d["geste"] = g
+        d["regard_haut"] = lookUpTarget > 0.5 ? "oui (Mission Control ouvert)" : "non"
+        d["couche_fixe"] = fixedSpace?.contains(window) == true ? "oui (reste à l'écran pendant le swipe)"
+            : onTop ? "non (indisponible sur ce macOS)" : "non (mode « sur le bureau »)"
+        if let f = fixedSpace { d["couche_fixe_ressorti_des_bureaux"] = f.desktopExits }
+        return d
+    }
+
+    init(unit: CGFloat) {
+        self.unit = unit
+        window = BotPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
+                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        view = BotView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        super.init()
+        window.configure()
+        view.bot = self
+        container.wantsLayer = true
+        view.autoresizingMask = [.width, .height]
+        stack.autoresizingMask = [.width, .height]
+        speech.isHidden = true
+        container.addSubview(view)
+        container.addSubview(speech)
+        container.addSubview(stack)
+        window.contentView = container
+        stack.onClick = { [weak self] id in self?.onSessionClick?(id) }
+        stack.onAnswer = { [weak self] id, ask, allow in self?.onSessionAnswer?(id, ask, allow) }
+        stack.onMore = { [weak self] in self?.openMenu() }
+        view.bubbleLayer.isHidden = true
+    }
+
+    // MARK: - Public
+
+    func begin(home saved: CGPoint?) {
+        let now = CACurrentMediaTime()
+        let main = NSScreen.screens.first ?? NSScreen.main!
+        lastHour = Calendar.current.component(.hour, from: Date())
+        // His corner (default: bottom right, just above the Dock), on his own screen if it is there, else the
+        // one he last had on the main screen.
+        let saved = saved.flatMap { p in NSScreen.screens.first { $0.frame.contains(p) }.map { (p, $0) } }
+        if corners.own == nil, let (p, s) = saved { corners.set(ScreenCorners.name(of: p, on: s), on: ScreenCorners.key(s)) }
+        if let k = corners.own, let s = ScreenCorners.screen(k), let c = corners.corners[k] {
+            pos = cornerPoint(near: ScreenCorners.point(c, on: s), on: s)
+        } else if let c = corners.corners[ScreenCorners.key(main)] {
+            pos = cornerPoint(near: ScreenCorners.point(c, on: main), on: main)
+        } else {
+            pos = cornerPoint(near: saved?.0 ?? ScreenCorners.point("bas-droite", on: main))
+        }
+        home = pos
+        mouse = NSEvent.mouseLocation
+        lastMouseMove = now
+        lastTick = now
+        nextBlink = now + 2
+        relayout()
+        window.orderFrontRegardless()
+        begun = true
+        updateFixedSpace()
+        wave(now, txt.hello.randomElement()!)
+        hop(1)
+        setTickRate(60)
+        watchUnseen()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.setReduceMotion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        }
+        spaces.screenProvider = { [weak self] in self.map { $0.screen(for: $0.anchor) } }
+        spaces.onChange = { [weak self] c in self?.spaceChanged(c) }
+        spaces.start()
+        swipe.onSwipe = { [weak self] phase, progress, velocity in self?.swiped(phase, progress, velocity) }
+        swipe.onVerticalSwipe = { [weak self] phase, progress in self?.swipedVertically(phase, progress) }
+        swipe.onAllowed = { [weak self] in
+            self?.content.watchScrolls()
+            self?.say(txt.swipeThanks, 3.5)
+        }
+        swipe.start()
+        content.onChange = { [weak self] why in self?.requestCheck(why, after: 0.2) }
+        content.onScroll = { [weak self] in self?.requestCheck(Self.scroll, after: 0.2) }
+        content.area = { [weak self] in self?.lookArea() }
+        updateScrollWatch()
+        content.start()
+        video.screen = { [weak self] in self.map { $0.screen(for: $0.anchor) } }
+        video.onChange = { [weak self] _ in self?.videoChanged() }
+        watchApps()
+        requestCheck("lancement", after: 3)
+        // Without the permission he only reacts once the new desktop is there: better to say it than look late.
+        if !SwipeTracker.allowed {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+                guard !SwipeTracker.allowed else { return }
+                self?.say(txt.swipeAsk, SpeechPill.readingTime(txt.swipeAsk))
+            }
+        }
+    }
+
+    private func setReduceMotion(_ on: Bool) {
+        reduceMotion = on
+        if on, deskRun != nil {         // running with a swipe: he brakes
+            deskRun?.fingers = false
+            deskRun?.until = 0
+        }
+    }
+
+    /// 60 ticks a second while Bip moves, 30 when he is calm (his calm frames are capped at 30 anyway),
+    /// 15 when he is calm and nothing is near him or on show (see the end of `tick`).
+    private func setTickRate(_ hz: Double) {
+        guard hz != tickHz || timer == nil else { return }
+        tickHz = hz
+        timer?.invalidate()
+        let t = Timer(timeInterval: 1.0 / hz, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+        // The slower he ticks, the more room macOS has to wake him along with something else: a tenth of the
+        // period or so, and half a second when nobody sees him (what brings him back is a notice, not a tick).
+        t.tolerance = hz > 40 ? 0.002 : hz > 20 ? 0.004 : hz > 10 ? 0.008 : hz > 1 ? 0.025 : 0.5
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    /// Ticks a second while nobody can see him (see `unseen`): one every two seconds.
+    private static let unseenRate = 0.5
+
+    func setUnit(_ u: CGFloat) { unit = u; relayout() }
+
+    /// Pixel sprite or real-time 3D (the SceneKit view sits under the bubbles and particles).
+    func setStyle(_ s: Style) {
+        // No hanging head down in pixels: out of there, then a look for another way to make room (another edge,
+        // or fading in his corner), quietly: he already said sorry.
+        if s == .pixel, hiding, (hide?.dir.y ?? 0) > 0 {
+            leaveHiding(CACurrentMediaTime(), greet: false)
+            requestCheck(Self.pixelSwitch, after: 0.4)
+        }
+        if s == .threeD, bip3D == nil, let b = Bip3D() {
+            view.layer?.insertSublayer(b.layer, at: 0)
+            bip3D = b
+        } else if s == .pixel, let b = bip3D {
+            b.layer.removeFromSuperlayer()    // frees the GPU work entirely
+            bip3D = nil
+        }
+        style = bip3D == nil ? .pixel : s     // no Metal: stay in pixel style
+        view.spriteLayer.isHidden = style == .threeD
+        view.shadowLayer.isHidden = style == .threeD
+        shownPose = nil
+        lastSig = nil
+        relayout()
+    }
+
+    func setOnTop(_ v: Bool) {
+        onTop = v
+        window.level = v ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        if window.isVisible { window.orderFrontRegardless() }
+        updateFixedSpace()
+        // What he covers is not the same any more (on the desktop, only the icons): a new look.
+        requestCheck("au-dessus des fenêtres \(v ? "activé" : "désactivé")", after: 0.5)
+    }
+
+    /// Level of Bip's own space. The desktops are at 0, but a full-screen app's space goes up to 1 while
+    /// it zooms in or out of Mission Control. At 1 too, Bip was drawn inside it: shrunk with it into its
+    /// thumbnail, under the Dock's overlay, gone for about two seconds on the swipe down. macOS keeps its
+    /// own system spaces (password prompts, lock screen) far higher.
+    private static let fixedSpaceLevel: Int32 = 20
+
+    /// Above the windows: Bip lives in his own space, so desktop swipes slide underneath him.
+    /// On the desktop (under the windows) he stays an ordinary window of every desktop.
+    private func updateFixedSpace() {
+        guard begun else { return }
+        if onTop {
+            if fixedSpace == nil { fixedSpace = FixedSpace(level: Self.fixedSpaceLevel) }
+            fixedSpace?.insert(window)
+        } else {
+            fixedSpace?.remove(window)
+        }
+    }
+
+    func screensChanged() {
+        if hide != nil {                                    // the edge he hid past may be gone: the next look decides
+            hide = nil; dodge = nil; slide = nil
+            if act == .peek { start(.idle, CACurrentMediaTime(), 1) }
+        }
+        followScreens()
+        pos = clamp(pos, screen(for: anchor).visible)
+        resnapHome()
+        placeWindow()
+    }
+
+    /// Roaming: walks to the pointer. Otherwise he runs to the corner nearest the pointer (followed on the way:
+    /// chosen from the menu bar, the pointer is still up there), his corner from now on. With Reduce motion he does
+    /// not run: a second later, the time for the pointer to come down from the menu, he is there.
+    func comeHere() {
+        guard reduceMotion else { come(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.come() }
+    }
+
+    private func come() {
+        let now = CACurrentMediaTime()
+        guard !wander else { visitCursor(now, run: false); called = true; return }
+        peekOut = false
+        dodge = nil
+        hide = nil
+        slide = nil
+        visit = nil
+        start(.walk, now, 30)
+        target = cornerPoint(near: mouse)
+        running = true
+        followCorner = true
+        greetOnArrive = true
+    }
+    func dance() { fromMenu(startDance) }
+
+    /// Asked for from the menu. Hiding past his edge, or faded in his corner, he would do it out of sight: he comes
+    /// out into his corner first, and goes back in once it is over, if his corner is still taken (as after a hello).
+    private func fromMenu(_ what: (Double) -> Void) {
+        let now = CACurrentMediaTime()
+        if hiding, let h = hide {
+            visit = (h, false)
+            lastOver = now
+            leaveHiding(now, greet: false)
+        }
+        what(now)
+        if visit != nil { showUntil = min(actEnd, now + 15) }
+    }
+
+    func updateSessions(_ models: [BubbleModel]) {
+        // Nobody can see them: kept for when the screen is back, as they are then (see `setUnseen`).
+        if unseen { unseenSessions = models; return }
+        stack.update(models)
+        // A bubble that appears or changes state (finished, needs you): a glance its way.
+        var states: [String: BubbleModel.State] = [:]
+        for m in models where stack.order.contains(m.id) { states[m.id] = m.state }
+        let changed = states.contains { bubbleStates[$0.key] != $0.value }
+        bubbleStates = states
+        if changed { glanceAt(bubbleSide * 0.9, roomBelow ? 0.3 : -0.3, CACurrentMediaTime()) }
+    }
+
+    /// New desktop. After a swipe he was already running: the slide is over, he brakes. Keyboard, Dock or
+    /// Mission Control (no swipe): a few strides the way the desktops went; Pixel style: a short slide.
+    func spaceChanged(_ c: SpaceWatcher.Change, test: Bool = false) {
+        let tag = test ? "(test) " : "", now = CACurrentMediaTime()
+        fixedSpace?.leaveDesktops(window)
+        requestCheck("bureau", after: 0.3)      // the look also waits for his run to end
+        if isDragging { spaceReaction = tag + "aucune : Bip est tenu à la souris"; return }
+        // Hidden past an edge (or faded in his corner): out of sight he stays, no run, no slide out of it.
+        if hiding { spaceReaction = tag + "aucune : caché, il le reste pendant le changement de bureau"; return }
+        if var r = deskRun, r.fingers || now - lastSwipeEnd < 1.5 {
+            r.until = min(r.until, now)
+            deskRun = r
+            if !r.fingers { swipeLog["bureau_arrive_apres_lacher_s"] = ((now - lastSwipeEnd) * 100).rounded() / 100 }
+            return
+        }
+        // Through Mission Control (three fingers up, then a desktop picked, or a switch while it opens):
+        // he was looking up, not running; he just lowers his head once it closes.
+        if lookUpTarget > 0.5 || vSwipe != nil || SpaceWatcher.missionControlShown() {
+            spaceReaction = tag + "aucune course : changement par Mission Control (il regarde en haut)"
+            if lookUpTarget > 0.5 { mcCheckAt = min(mcCheckAt, now) }
+            return
+        }
+        if now - mcClosedAt < 1.5 {
+            spaceReaction = tag + "aucune course : retour d'app plein écran à la fermeture de Mission Control"
+            return
+        }
+        let dir: CGFloat = c.step.map { $0 > 0 ? 1 : -1 } ?? 0
+        let way = dir > 0 ? "la droite" : dir < 0 ? "la gauche" : "toi (sens inconnu)"
+        if reduceMotion {
+            if dir != 0 { glance = (dir * 0.9, 0, now + 0.9) }
+            spaceReaction = tag + "un regard vers \(way) (Réduire les animations)"
+            return
+        }
+        if style == .threeD, bip3D != nil {
+            var r = DeskRun()
+            r.dir = dir; r.fingers = false; r.speed = 1; r.rate = 4.5; r.until = now + 0.3
+            view.layer?.removeAnimation(forKey: "spaceSlide")
+            deskRun = r
+            spaceReaction = tag + "quelques foulées vers \(way) (changement sans swipe)"
+        } else if dir != 0 {
+            let d = slideAcross(-dir)
+            spaceReaction = tag + "glissade de \(Int(d)) pt vers \(dir < 0 ? "la droite" : "la gauche") puis retour (0,6 s)"
+        } else {
+            hop(0.5)
+            spaceReaction = tag + "petit saut (sens inconnu)"
+        }
+    }
+
+    private func swiped(_ phase: SwipeTracker.Phase, _ progress: CGFloat, _ velocity: CGFloat, test: Bool = false) {
+        let now = CACurrentMediaTime()
+        guard style == .pixel || bip3D != nil, !isDragging else { return }
+        if reduceMotion {       // only his eyes follow the desktops
+            if phase == .changed, abs(progress) > 0.01 { glance = (progress > 0 ? 0.9 : -0.9, 0, now + 0.4) }
+            return
+        }
+        switch phase {
+        case .began:
+            // Hiding: no running on the spot, it would carry him out past his edge (see `spaceChanged`).
+            if hiding { return }
+            // Several screens with desktops of their own: only a swipe on Bip's screen moves his.
+            let mine = screen(for: anchor)
+            if !test, NSScreen.screensHaveSeparateSpaces, NSScreen.screens.count > 1,
+               let there = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }),
+               there != mine { return }
+            var r = deskRun ?? DeskRun()      // a swipe during the last slide: he just keeps going
+            r.fingers = true; r.back = false; r.progress = progress; r.tickProgress = progress
+            deskRun = r
+            setTickRate(60)                   // calm, he may have been ticking slowly
+            view.layer?.removeAnimation(forKey: "spaceSlide")
+            swipeLog = ["debut": test ? "test" : "geste"]
+        case .changed:
+            guard var r = deskRun, r.fingers else { return }
+            r.progress = progress
+            if abs(progress) > 0.01, (progress > 0 ? 1 : -1) != r.dir {
+                r.dir = progress > 0 ? 1 : -1
+                r.edge = spaces.hasNeighbour(Int(r.dir)) == false
+            }
+            deskRun = r
+        case .ended, .cancelled:
+            guard var r = deskRun, r.fingers else { return }
+            r.fingers = false
+            r.progress = progress
+            // Where macOS takes the slide from here: "ended" goes on to the next desktop (even a short
+            // flick), "cancelled" slides back to the one he came from.
+            r.back = phase == .cancelled && !r.edge && r.dir != 0
+            if r.back { r.dir = -r.dir }        // the desktops slide back: so does he
+            r.until = now + (r.edge ? 0 : r.back ? 0.35 : 0.9)
+            deskRun = r
+            lastSwipeEnd = now
+            let way = r.dir > 0 ? "la droite" : "la gauche"
+            spaceReaction = (test ? "(test) " : "") + (r.edge ? "course vers \(way) stoppée : pas de bureau de ce côté"
+                : r.back ? "course, puis demi-tour : le bureau revient" : "course vers \(way) pendant le swipe")
+            swipeLog["avancement_au_lacher"] = (progress * 100).rounded() / 100
+            swipeLog["vitesse_au_lacher"] = (velocity * 100).rounded() / 100
+            swipeLog["prevu"] = r.edge ? "bout de la rangée" : r.back ? "retour au même bureau" : "bureau suivant"
+        }
+    }
+
+    private func swipedVertically(_ phase: SwipeTracker.Phase, _ progress: CGFloat, test: Bool = false) {
+        guard style == .pixel || bip3D != nil else { return }
+        switch phase {
+        case .began:
+            fixedSpace?.leaveDesktops(window)     // before Mission Control starts moving the desktops
+            setTickRate(60)
+            // Fingers up to close App Exposé: nothing to look up at.
+            vSwipe = (lookUpTarget, lookUpTarget < 0.5 && !test && SpaceWatcher.missionControlShown())
+            mcCheckAt = .infinity
+        case .changed:
+            guard let v = vSwipe, !v.ignore else { return }
+            let amount = min(1, abs(progress) * 2.2)
+            lookUpTarget = progress < 0 ? max(v.base, amount) : min(v.base, 1 - amount)
+        case .ended, .cancelled:
+            guard let v = vSwipe else { return }
+            vSwipe = nil
+            if v.ignore { return }
+            lookUpTarget = phase == .cancelled ? v.base : progress < 0 ? 1 : 0
+            // Then, while he looks up, a glance at the Dock's windows now and then: Mission Control may
+            // also close with a click or Escape.
+            if lookUpTarget > 0.5 { mcCheckAt = CACurrentMediaTime() + (test ? 2.5 : 0.7) }
+        }
+    }
+
+    private func updateLookUp(_ now: Double, _ dt: Double) {
+        if lookUpTarget > 0.5, vSwipe == nil, now >= mcCheckAt {
+            mcCheckAt = now + 0.25
+            if !SpaceWatcher.missionControlShown() { lookUpTarget = 0; mcCheckAt = .infinity }
+        }
+        lookUp += (lookUpTarget - lookUp) * CGFloat(min(1, dt * 14))
+        if abs(lookUp - lookUpTarget) < 0.002 { lookUp = lookUpTarget }
+    }
+
+    /// For checking without a trackpad: three fingers up (Mission Control open for 2.5 s) or down.
+    func testVerticalSwipe(up: Bool) {
+        let sign: CGFloat = up ? -1 : 1
+        swipedVertically(.began, 0, test: true)
+        for i in 1...8 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03 * Double(i)) {
+                self.swipedVertically(.changed, sign * 0.06 * CGFloat(i), test: true)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.27) { self.swipedVertically(.ended, sign * 0.48, test: true) }
+    }
+
+    /// For checking without a trackpad: a quick flick (fingers 0.12 s), the desktop arriving 0.35 s later.
+    func testSwipe(_ dir: CGFloat) {
+        swiped(.began, 0, 0, test: true)
+        for i in 1...6 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02 * Double(i)) {
+                self.swiped(.changed, dir * 0.06 * CGFloat(i), 0, test: true)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) { self.swiped(.ended, dir * 0.36, dir * 4, test: true) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.48) {
+            self.spaceChanged(SpaceWatcher.Change(step: dir > 0 ? 1 : -1), test: true)
+        }
+    }
+
+    /// Each tick while it lasts: stride rate from how fast the desktops slide, then braking and turning
+    /// back to you once the new desktop is there. The drift moves Bip's whole layer (3D view, shadow).
+    private func updateDeskRun(_ now: Double, _ dt: Double) {
+        guard var r = deskRun else { return }
+        let dt = CGFloat(min(0.1, max(0.001, dt)))
+        func approach(_ v: inout CGFloat, _ target: CGFloat, _ rate: CGFloat) { v += (target - v) * min(1, dt * rate) }
+        if isDragging { r = DeskRun(); r.fingers = false }
+        let going: Bool
+        var rateT: CGFloat
+        if r.fingers {
+            approach(&r.speed, abs(r.progress - r.tickProgress) / dt, 10)
+            r.tickProgress = r.progress
+            going = true
+            rateT = r.speed < 0.04 ? 0 : min(5.5, 2.8 + 2 * r.speed)     // fingers still: he stands ready
+        } else {
+            going = now < r.until               // macOS is finishing the slide on its own
+            rateT = going ? 4.5 : 0
+            approach(&r.speed, going ? 1.2 : 0, 6)
+        }
+        if r.edge { rateT = min(rateT, 2.5) }
+        approach(&r.rate, rateT, rateT > r.rate ? 12 : 7)
+        approach(&r.k, going || r.rate > 1.2 ? 1 : 0, 10)
+        approach(&r.x, going ? r.dir * min(1, r.speed / 1.2) * 2.5 * unit * r.k : 0, 6)
+        let done = !r.fingers && !going && r.k < 0.02 && abs(r.x) < 0.3
+        deskRun = done ? nil : r
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        view.layer?.setAffineTransform(CGAffineTransform(translationX: done ? 0 : r.x, y: 0))
+        CATransaction.commit()
+    }
+
+    /// Played by Core Animation on Bip's own layers (3D view, sprite, particles), not on the glass bubbles:
+    /// no tick, no 3D frame, the window server just moves the image, at 60 fps at most.
+    @discardableResult
+    private func slideAcross(_ dir: CGFloat) -> CGFloat {
+        let distance = (7.5 * unit).rounded()      // 60 pt at the default size
+        guard let root = view.layer else { return distance }
+        // A second swipe during the first: start from where he is, not from his spot.
+        let from = (root.presentation()?.value(forKeyPath: "transform.translation.x") as? CGFloat) ?? 0
+        let a = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        a.values = [from, dir * distance, 0]
+        a.keyTimes = [0, 0.4, 1]
+        a.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
+        a.duration = 0.6
+        a.isAdditive = true
+        a.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        root.add(a, forKey: "spaceSlide")
+        return distance
+    }
+
+    /// His spot is always one of the four corners of a screen: the one nearest `p`. `chosen` (by you: dropped,
+    /// thrown, called): that corner and that screen become his, remembered; otherwise only for now.
+    private func setHome(_ p: CGPoint, chosen: Bool = true) {
+        let c = cornerPoint(near: p)
+        home = c
+        dodge = nil
+        hide = nil
+        slide = nil
+        visit = nil
+        quietHide = false
+        guard chosen else { return }
+        let s = screen(for: c)
+        corners.set(ScreenCorners.name(of: c, on: s), on: ScreenCorners.key(s))
+        onHomeChanged?(c)
+    }
+
+    /// Screens plugged or unplugged. His own screen back: to his corner there. His screen gone: to the corner
+    /// he last had on the main screen (bottom right if none), without forgetting his own.
+    private func followScreens() {
+        guard !wander, !isDragging, act != .dragged, let h = home, let main = NSScreen.screens.first else { return }
+        // By their ids: macOS may hand out new screen objects after a change.
+        let current = NSScreen.screens.first { $0.frame.contains(h) }.map(ScreenCorners.key)
+        let to: NSScreen
+        if let k = corners.own, k != current, let s = ScreenCorners.screen(k) { to = s }
+        else if current == nil { to = main }
+        else { return }
+        let c = cornerPoint(near: ScreenCorners.point(corners.corners[ScreenCorners.key(to)] ?? "bas-droite", on: to), on: to)
+        let now = CACurrentMediaTime()
+        setHome(c, chosen: false)
+        if act == .peek || act == .walk || act == .oops { start(.idle, now, 0.5) }
+        pos = c
+        hop(0.5)
+        requestCheck("écran branché ou débranché", after: 0.8)
+    }
+
+    /// His display went away (seen by the loop, if no notice came): as in `followScreens`.
+    private func screenGone() {
+        guard let main = NSScreen.screens.first else { return }
+        let name = wander ? "bas-droite" : corners.corners[ScreenCorners.key(main)] ?? "bas-droite"
+        setHome(ScreenCorners.point(name, on: main), chosen: false)
+        pos = home ?? pos
+    }
+
+    /// The corner of `scr` (by default the screen `p` is on) nearest `p`: wholly visible there, laptop
+    /// and speech bubble included (see `cornerBounds`).
+    private func cornerPoint(near p: CGPoint, on scr: NSScreen? = nil) -> CGPoint {
+        let vf = (scr ?? screen(for: p)).visible, b = cornerBounds(vf)
+        guard b.maxX > b.minX, b.maxY > b.minY else { return clamp(p, vf) }
+        return CGPoint(x: p.x < vf.midX ? b.minX : b.maxX, y: p.y < vf.midY ? b.minY : b.maxY)
+    }
+
+    /// His corner moves with the screen's visible area (Dock, resolution) and with his size: back onto it.
+    private func resnapHome() {
+        guard let h = home else { return }
+        let c = cornerPoint(near: h)
+        home = c
+        guard hypot(c.x - h.x, c.y - h.y) > 0.5, !wander, !isDragging, act != .dragged else { return }
+        if hide != nil {
+            hide?.door = c
+            dodge = c
+        } else if act != .walk {
+            dodge = nil
+            slide = nil
+            pos = c
+        }
+        requestCheck("taille ou écran", after: 0.6)
+    }
+
+    /// In a top corner (or hanging from the top edge) his bubbles have their room below him, not above.
+    private var roomBelow: Bool {
+        if hanging { return true }
+        guard !wander, let h = home else { return false }
+        return h.y > screen(for: h).visible.midY
+    }
+
+    private var cornerName: String {
+        guard let h = home else { return "?" }
+        let vf = screen(for: h).visible
+        return (h.y < vf.midY ? "en bas" : "en haut") + (h.x < vf.midX ? " à gauche" : " à droite")
+    }
+    func code() { fromMenu(startCode) }
+    func saySomething() { fromMenu(chatter) }
+    /// A message from the app (Claude Code to connect, connected…), with a little hop. False if he doesn't talk.
+    @discardableResult
+    func tell(_ text: String, _ duration: Double) -> Bool {
+        guard bubblesEnabled else { return false }
+        say(text, duration)
+        hop(0.5)
+        return true
+    }
+    /// The first hello after the installer: a wave, with a word.
+    func greet(_ text: String?) {
+        guard act != .dragged, !hiding else { return }
+        wave(CACurrentMediaTime(), bubblesEnabled ? text : nil)
+    }
+
+    /// Asleep, in his corner or where he hides: the menu offers to wake him.
+    var napping: Bool { act == .sleep || hideNap }
+
+    func toggleSleep() {
+        let now = CACurrentMediaTime()
+        if hiding {                     // he naps where he is, his corner is taken
+            let nap = !hideNap
+            hideNap = nap
+            napAsked = nap
+            return
+        }
+        if act == .sleep { wakeUp(now) } else { startSleep(now, long: true) }
+    }
+
+    // MARK: - Oops, sorry (moving aside from what he covers)
+
+    /// Making room when no spot is free in his corner: past one of the corner's two edges, or (no real
+    /// edge there: another screen, the Dock, the menu bar) faded where he stands, clicks passing through.
+    private struct Hide {
+        var door: CGPoint       // his corner (on screen): where he slips out of sight from, and comes back to
+        var dir: CGPoint        // which edge: (±1, 0) left or right, (0, -1) bottom, (0, 1) top (hanging head down);
+                                // .zero: no edge, he fades in his corner
+        var edge: CGFloat       // that edge's x or y
+        var fades: Bool { dir == .zero }
+        var name: String {
+            fades ? "aucun (s'efface dans son coin)"
+                : dir.x > 0 ? "droite" : dir.x < 0 ? "gauche" : dir.y > 0 ? "haut (tête en bas)" : "bas"
+        }
+    }
+
+    /// A point of his that is on a screen, even while he hides past its edge or comes back from there.
+    private var anchor: CGPoint {
+        if ScreenGeometry.screen(at: pos) != nil { return pos }
+        if let h = hide, !h.fades {
+            return h.dir.x != 0 ? CGPoint(x: h.edge - h.dir.x * 4, y: pos.y) : CGPoint(x: pos.x, y: h.edge - h.dir.y * 4)
+        }
+        if act == .walk, let t = target { return t }
+        if let s = slide { return s.to }
+        return pos
+    }
+
+    /// Settled behind the edge, peeking now and then (or faded in his corner).
+    private var hiding: Bool { act == .peek }
+    /// Faded in his corner: see-through, and clicks go to what is under him.
+    private var faded: Bool { hiding && hide?.fades == true }
+    /// Hiding past the top edge: upside down, his window laid out the other way round (room below him).
+    private var hanging: Bool { act == .peek && (hide?.dir.y ?? 0) > 0 }
+
+    /// Saying sorry, on his way to the spot found for him, or hiding: Claude's news wait (his bubbles show it).
+    private var movingAside: Bool { act == .oops || act == .peek || (act == .walk && dodgeWalk) }
+
+    /// What he covers standing at `p` (feet centre): the 3D body with its arms, or the pixel sprite.
+    private func footprint(_ p: CGPoint) -> NSRect {
+        NSRect(x: p.x - 7 * unit, y: p.y - 0.6 * unit, width: 14 * unit, height: 10.8 * unit)
+    }
+
+    /// What a look at his screen needs (see `scanned`): where he stands and his own spot, as far as he may move
+    /// in his corner (`spotInCorner`) or peek past its edges (`hidePlace`), with room to spare. Only that part of
+    /// the screen is captured (see `ContentWatch.area`).
+    private func lookArea() -> NSRect? {
+        guard let home else { return nil }
+        let pad = cornerReach + 3 * unit
+        return footprint(home).union(footprint(pos)).insetBy(dx: -pad, dy: -pad)
+    }
+
+    /// Content pixels under him that make him move: a word, an icon (a lone corner or a line does not).
+    private static let coveredPixels = 48
+    /// Back to his own spot once almost nothing is left there.
+    private static let clearPixels = 20
+    /// A new spot must be empty, margin included.
+    private static let emptyPixels = 6
+
+    /// Something new may be under him: one look, a moment later (window switches in a row: after the last).
+    private func requestCheck(_ why: String, after delay: Double, force: Bool = false) {
+        guard dodgeEnabled, !wander, ContentWatch.supported else { return }
+        if why == Self.scroll {
+            let at = max(CACurrentMediaTime() + delay, lastCheck + scrollGap)
+            // A look already due sooner for another reason stays (it waits for the page to stop, too).
+            if checkAt <= at, checkReason != Self.scroll { return }
+            checkReason = why
+            checkAt = at
+            return
+        }
+        idleScrolls = 0                         // something else may have changed: the next scrolls count in full
+        checkReason = why
+        if force { checkForced = true; lastCheck = -10 }
+        checkAt = max(CACurrentMediaTime() + delay, lastCheck + 0.8)
+    }
+
+    /// Reading a long page, each pause of the scroll asks for a look (a screenshot), and most change nothing: after
+    /// two of those, never more than one every 2 s.
+    private var scrollGap: Double { idleScrolls < 2 ? 0.8 : 2 }
+    private static let scroll = "défilement"
+
+    /// A page that changes by itself (Claude's answer is over, a window closes) tells nobody. Out of his corner, moved
+    /// aside or hidden, he looks by himself every few seconds whether it is free again, as long as you are there to see
+    /// him come back. In his corner he never does.
+    private func lookAgain(_ now: Double) {
+        guard hiding || dodge != nil, checkAt == .infinity, now - max(lastCheck, lastLookAgain) >= Self.lookAgainEvery,
+              dodgeEnabled, !wander, !unseen, !hideNap, userIdle(now) < Self.awayAfter else { return }
+        lastLookAgain = now
+        checkReason = "de temps en temps, hors de son coin"
+        checkAt = now
+    }
+    private static let lookAgainEvery: Double = 4
+
+    /// Scrolls only matter while a look under him may follow: not roaming, nor with the dodge switched off, nor
+    /// while nobody sees the screen. Called whenever one of these changes: listening comes back by itself.
+    private func updateScrollWatch() {
+        content.listening = dodgeEnabled && !wander && !unseen && ContentWatch.supported
+    }
+
+    private func runCheck(_ now: Double) {
+        guard dodgeEnabled, !wander else { checkAt = .infinity; return }
+        // Nobody sees the screen (it shows the lock screen): looked at again once it's back.
+        if unseen { checkAt = .infinity; return }
+        // Not while he moves or is held, nor while the screen itself moves (a slide, Mission Control, a drag), nor
+        // in the middle of a sulk.
+        if isDragging || mouseIsDown || NSEvent.pressedMouseButtons != 0 || act == .walk || act == .oops
+            || act == .dragged || slide != nil || deskRun != nil || lookUpTarget > 0.5 || content.busy || greeting {
+            checkAt = now + 0.4
+            return
+        }
+        // Not while you may be about to answer: moving him would move the card (and its buttons) too.
+        checkHeld = cardHold()
+        if checkHeld != nil { checkAt = now + 0.5; return }
+        if now - content.lastScroll < 0.2 { checkAt = now + 0.1; return }     // still scrolling (or gliding)
+        if SpaceWatcher.missionControlShown() { checkAt = now + 0.3; return }
+        checkAt = .infinity
+        guard ContentWatch.allowed else {
+            dodgeLog = ["decision": "pas d'autorisation d'enregistrement de l'écran"]
+            dodgeLogAt = now
+            if !askedCapture {
+                askedCapture = true
+                ContentWatch.request()
+                say(txt.screenAsk, SpeechPill.readingTime(txt.screenAsk))
+            }
+            return
+        }
+        lastCheck = now
+        let why = checkReason, force = checkForced
+        triggers[why, default: 0] += 1
+        checkForced = false
+        // On the desktop (under the windows), the windows over him are not his business: only the icons under him.
+        content.scan(screen(for: anchor), under: onTop ? nil : window.level.rawValue) { [weak self] map, info in
+            self?.scanned(map, info, why: why, force: force)
+        }
+    }
+
+    private func scanned(_ map: ContentMap?, _ info: [String: Any], why: String, force: Bool) {
+        let now = CACurrentMediaTime()
+        var log = info
+        log["raison"] = why + (force ? " (forcé)" : "")
+        defer { dodgeLog = log; dodgeLogAt = now }
+        guard let map else { log["decision"] = "capture impossible"; return }
+        guard dodgeEnabled, !wander, let home else { log["decision"] = "désactivé"; return }
+        if isDragging || act == .walk || act == .oops || act == .dragged || slide != nil || greeting {
+            log["decision"] = greeting ? "Bip dit coucou, boude ou pardonne : nouvel essai ensuite" : "Bip bougeait : nouvel essai"
+            requestCheck(why, after: 0.4, force: force)
+            return
+        }
+        if let hold = cardHold() {
+            log["decision"] = "\(hold) : rien ne bouge, nouvel essai ensuite"
+            requestCheck(why, after: 0.5, force: force)
+            return
+        }
+        let here = hiding ? 0 : map.count(footprint(pos)), atHome = map.count(footprint(home))
+        log["pixels_sous_bip"] = here
+        log["pixels_sous_sa_place"] = atHome
+        log["coin"] = cornerName
+        // Out to say hello to the pointer: once it has gone, back where he was, without saying sorry again.
+        if visit != nil, hoverStart != nil {
+            log["decision"] = "sorti dire coucou, la souris est encore sur lui"
+            visit?.asked = false
+            return
+        }
+        let visited = visit != nil
+        visit = nil
+        let still = why == Self.scroll ? idleScrolls + 1 : 0       // if this look changes nothing
+        idleScrolls = 0
+        // His own corner is clear again: back there at once, quietly.
+        if dodge != nil, atHome <= Self.clearPixels, !force {
+            log["decision"] = "son coin est libre : il y retourne"
+            comeBackHome()
+            return
+        }
+        if !hiding, here < Self.coveredPixels, !force {
+            log["decision"] = dodge == nil ? "rien sous lui" : "rien sous lui (reste poussé, son coin est pris)"
+            idleScrolls = still
+            return
+        }
+        // Sorry once per app: in front of the same app again within 10 minutes, he moves without a word.
+        let app = frontApp ?? "?"
+        let sorryAgo = oopsByApp[app].map { now - $0 }
+        let switched = why == Self.pixelSwitch
+        let quiet = visited || switched || (!force && (sorryAgo ?? .infinity) < Self.oopsMemory)
+        let quietWhy = visited ? "après le coucou" : switched ? "après le passage en Pixel"
+            : "déjà excusé devant \(app) il y a \(Int(sorryAgo ?? 0)) s"
+        if !quiet, !force { oopsByApp[app] = now }
+        let spot = spotInCorner(map, avoid: force ? pos : nil)
+        if hiding {
+            guard let s = spot else {
+                log["decision"] = "toujours pas de place : reste caché"
+                idleScrolls = still
+                return
+            }
+            log["decision"] = "une place s'est libérée dans son coin : sort de sa cachette"
+            leaveHiding(now, greet: false)
+            dodge = s
+        } else if let s = spot {
+            let d = Int(hypot(s.x - pos.x, s.y - pos.y))
+            if quiet {
+                log["decision"] = "\(quietWhy) : se pousse de \(d) pt, sans s'excuser"
+                dodge = s
+                walkAside(to: s, now)
+            } else {
+                log["decision"] = "oups : se pousse de \(d) pt dans son coin"
+                oops(to: s, hide: nil, now)
+            }
+        } else {
+            let h = hidePlace(map)
+            if quiet {
+                log["decision"] = "\(quietWhy) : se cache sans rien dire (bord \(h.name))"
+                dodge = h.door
+                hide = h
+                quietHide = true
+                if visited { lastHideHint = now }       // you just called him out: you know how
+                if hypot(h.door.x - pos.x, h.door.y - pos.y) > 2 { walkAside(to: h.door, now) } else { startHide(now) }
+            } else {
+                log["decision"] = "oups : pas de place dans son coin, laisse la place (bord \(h.name))"
+                oops(to: h.door, hide: h, now)
+            }
+        }
+    }
+
+    /// Quiet mode: while you type (a burst of keys) or macOS is set to reduce motion, none of his spontaneous
+    /// gestures: no stretch, no yawn, no peek from hiding. Everything else still shows: what Claude does, his glances
+    /// at a bubble that finishes or waits for you, his morning coffee. An app in full screen is a window like any
+    /// other; a video in full screen sends him away altogether (see `filmAway`).
+    private func quietReason(_ now: Double) -> String? {
+        if reduceMotion { return "Réduire les animations" }
+        if typingRun >= 2, keyIdle(now) < 3 { return "frappe au clavier" }
+        return nil
+    }
+
+    /// Seconds since the last key press anywhere, as macOS counts it (which key, Bip never sees).
+    private func keyIdle(_ now: Double) -> Double {
+        _ = userIdle(now)                       // refreshes the reading (once per 0.2 s at most)
+        return cachedIdle.keys + (now - cachedIdle.at)
+    }
+
+    /// Once a second: a key pressed in the last second makes the run of typing one longer; a pause of more
+    /// than 2.5 s ends it. Two seconds of typing make a burst.
+    private func sampleTyping(_ now: Double) {
+        let k = keyIdle(now)
+        if k < 1.1 { typingRun += 1 } else if k > 2.5 { typingRun = 0 }
+    }
+
+    /// Is the app in front in full screen: on a desktop of its own, as macOS says, or (a game, a slide show) with a
+    /// window as large as the screen, menu bar included? One look at each, the window list off the main thread,
+    /// once the switch has settled.
+    private func checkFullScreen(_ pid: pid_t?) {
+        fullScreenCheck += 1
+        let ticket = fullScreenCheck, name = frontApp ?? "?"
+        guard let pid, pid != getpid() else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            let state = ContentWatch.frontState(pid)       // one read of the window list for both
+            DispatchQueue.main.async {
+                guard let self, ticket == self.fullScreenCheck else { return }
+                self.fullScreenApp = state.fillsScreen || self.spaces.inFullScreen == true ? name : nil
+                self.content.noteFront(state.front)
+            }
+        }
+    }
+
+    // MARK: - A video in full screen
+
+    private func updateVideoWatch() {
+        video.active = fullScreenApp != nil && unseenWhy.subtracting([Self.filmWhy]).isEmpty
+    }
+
+    private func videoChanged() {
+        if !video.playing { videoCard = false }
+        followVideo()
+        lastMoving = CACurrentMediaTime()
+        if !unseen { setTickRate(60) }          // to fade out, or back in, smoothly
+    }
+
+    /// Faded out, he is as if the screen were locked (`unseen`: nothing drawn, nothing moves, the sessions caught up
+    /// with at the end). If Claude waits for you meanwhile, a small mark at the edge of the screen says so, and
+    /// nothing else: no sound, no card until you click it.
+    private func followVideo() {
+        let waits = claudeMode == .waiting && !alertAcknowledged
+        if videoCard, !waits || (!unseen && !stack.waitingShown) { videoCard = false }
+        if !filmAway {
+            if unseenWhy.contains(Self.filmWhy) { setUnseen(Self.filmWhy, false) }
+        } else if winAlpha == 0 {
+            if !unseenWhy.contains(Self.filmWhy) { setUnseen(Self.filmWhy, true) }
+        }
+        guard filmAway, waits else {
+            if let m = videoMark, m.isVisible { m.orderOut(nil) }
+            return
+        }
+        let mark = videoMark ?? VideoMark()
+        videoMark = mark
+        mark.onClick = { [weak self] in
+            self?.videoCard = true
+            self?.followVideo()
+        }
+        mark.show(near: home ?? pos, on: screen(for: anchor))
+    }
+
+    /// The look after switching to pixels while he hung from the top edge (see `setStyle`).
+    private static let pixelSwitch = "passage en Pixel (il était suspendu en haut)"
+
+    /// One "sorry" per app in this long.
+    private static let oopsMemory: Double = 600
+
+    /// The app in front (for one "sorry" per app), noted on each switch: nothing runs in between.
+    private func watchApps() {
+        guard appObservers.isEmpty else { return }
+        let me = getpid()
+        if let a = NSWorkspace.shared.frontmostApplication, a.processIdentifier != me { frontApp = a.bundleIdentifier ?? "pid \(a.processIdentifier)" }
+        let nc = NSWorkspace.shared.notificationCenter
+        appObservers.append(nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            guard let self, let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.processIdentifier != me else { return }
+            self.frontApp = app.bundleIdentifier ?? "pid \(app.processIdentifier)"
+            self.checkFullScreen(app.processIdentifier)
+            // Another app in front: a glance towards the middle of the screen.
+            self.glanceAt(self.bubbleSide * 0.7, self.roomBelow ? 0.5 : -0.5, CACurrentMediaTime())
+        })
+        // Into or out of full screen is a switch of desktop: one look at the window list then.
+        appObservers.append(nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.checkFullScreen(NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        })
+        checkFullScreen(NSWorkspace.shared.frontmostApplication?.processIdentifier)
+    }
+
+    /// Why he must not move right now (nil: he may): Claude waits for an answer (he raises his hand to its
+    /// card), a card shows its Allow / Deny buttons, or the pointer is on a bubble.
+    private func cardHold(alert: Bool = true) -> String? {
+        if (alert && act == .alert) || (claudeMode == .waiting && !alertAcknowledged) { return "Claude attend ta réponse" }
+        if !stack.answerFrames.isEmpty { return "une carte attend ta réponse (Autoriser / Refuser ou une question)" }
+        if bubbleHovered { return "ta souris est sur une bulle" }
+        return nil
+    }
+
+    /// Where he may stand in a corner: wholly on screen, laptop and speech bubble included, with some room.
+    private func cornerBounds(_ vf: NSRect) -> (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat) {
+        let u = unit
+        return (vf.minX + 7.5 * u + 12, vf.maxX - 7.5 * u - 12, vf.minY + feetPad + 8, vf.maxY - 10.5 * u - 40)
+    }
+
+    /// How far he may move along the edges of his corner when it is covered: a little less than his width.
+    private var cornerReach: CGFloat { 12 * unit }
+
+    /// Where he may stand when his corner is covered: a little way along its edges (see `cornerReach`), the
+    /// smallest move first. Never another corner: he does not cross the screen.
+    private func spotInCorner(_ map: ContentMap, avoid: CGPoint?) -> CGPoint? {
+        guard let home else { return nil }
+        let u = unit, vf = map.visible, b = cornerBounds(vf)
+        guard b.maxX > b.minX, b.maxY > b.minY else { return nil }
+        let sx: CGFloat = home.x < vf.midX ? 1 : -1, sy: CGFloat = home.y < vf.midY ? 1 : -1
+        let step = max(6, (1.5 * u).rounded()), reach = cornerReach, margin = 0.75 * u
+        var best: CGPoint?, bestD = CGFloat.infinity
+        var dy: CGFloat = 0
+        while dy <= reach {
+            var dx: CGFloat = 0
+            while dx <= reach {
+                let d = hypot(dx, dy), p = CGPoint(x: home.x + sx * dx, y: home.y + sy * dy)
+                if d < bestD, d <= reach, p.x >= b.minX, p.x <= b.maxX, p.y >= b.minY, p.y <= b.maxY,
+                   avoid.map({ hypot(p.x - $0.x, p.y - $0.y) > 3 * u }) ?? true,
+                   map.count(footprint(p).insetBy(dx: -margin, dy: -margin)) <= Self.emptyPixels {
+                    best = p
+                    bestD = d
+                }
+                dx += step
+            }
+            dy += step
+        }
+        return best
+    }
+
+    /// Past one of the two edges of his corner: where the bit of him that peeks out covers the least (a
+    /// little chance decides between equals). Only a real edge of the screen: not the side of the menu bar or
+    /// of the Dock (he would stand on them), not towards another screen. Hanging head down from the top: 3D
+    /// only. Neither edge will do: he fades where he stands. `only`: that edge whatever, from the corner
+    /// nearest his own that has it (for tests).
+    private func hidePlace(_ map: ContentMap?, only: CGPoint? = nil) -> Hide {
+        let own = home ?? cornerPoint(near: pos)
+        let scr = screen(for: own)
+        let f = scr.frame, vf = scr.visible, b = cornerBounds(vf)
+        let doors = only == nil ? [own] : [b.minX, b.maxX].flatMap { x in [b.minY, b.maxY].map { CGPoint(x: x, y: $0) } }
+        var best: Hide?, bestScore = CGFloat.infinity
+        for door in doors {
+            let cx = door.x, cy = door.y
+            for d in [CGPoint(x: cx < vf.midX ? -1 : 1, y: 0), CGPoint(x: 0, y: cy < vf.midY ? -1 : 1)] {
+                let edge = d.x > 0 ? f.maxX : d.x < 0 ? f.minX : d.y > 0 ? f.maxY : f.minY
+                if let o = only {
+                    guard o == d else { continue }
+                } else {
+                    if d.y > 0 && style != .threeD { continue }
+                    let inner = d.x > 0 ? vf.maxX : d.x < 0 ? vf.minX : d.y > 0 ? vf.maxY : vf.minY
+                    guard abs(edge - inner) < 8 else { continue }
+                    let beyond = CGPoint(x: d.x != 0 ? edge + d.x * 8 : cx, y: d.y != 0 ? edge + d.y * 8 : cy + 5 * unit)
+                    guard !NSScreen.screens.contains(where: { $0 != scr && $0.frame.contains(beyond) }) else { continue }
+                }
+                let h = Hide(door: door, dir: d, edge: edge)
+                let shows = CGFloat(map?.count(footprint(hidePoint(h, peek: true)).intersection(f)) ?? 0)
+                let score = shows * 20 + hypot(door.x - own.x, door.y - own.y) + .random(in: 0...40)
+                if score < bestScore { bestScore = score; best = h }
+            }
+        }
+        return best ?? Hide(door: own, dir: .zero, edge: 0)
+    }
+
+    /// Where he waits (only a hand, or the top of his head, shows) or peeks (an eye or both show).
+    /// Upright his head top is about 9.2 units above his feet and his eyes 4.8 to 6.8; hanging head down,
+    /// his head is at the bottom of the same band and his eyes 0.6 to 2.6 units above it.
+    private func hidePoint(_ h: Hide, peek: Bool) -> CGPoint {
+        let u = unit
+        if h.fades { return h.door }
+        if h.dir.x != 0 { return CGPoint(x: h.edge + h.dir.x * (peek ? 2 : 4.4) * u, y: h.door.y) }
+        if h.dir.y < 0 { return CGPoint(x: h.door.x, y: h.edge - (peek ? 4.6 : 7) * u) }
+        return CGPoint(x: h.door.x, y: h.edge - (peek ? 3 : 0.8) * u)
+    }
+
+    /// Startled, a look down at what he was covering, a little bow, then off to `p` (see `.oops`), and
+    /// out of sight from there if `hide` says so.
+    private func oops(to p: CGPoint, hide h: Hide?, _ now: Double) {
+        dodge = p
+        hide = h
+        slide = nil
+        start(.oops, now, 0.6)
+        hop(0.45)
+        say(txt.oops.randomElement()!, 2.2)
+    }
+
+    /// A dash to `p`, there in about 0.4 s however far it is, without making it his new spot.
+    private func walkAside(to p: CGPoint, _ now: Double) {
+        let d = hypot(p.x - pos.x, p.y - pos.y)
+        slide = nil
+        start(.walk, now, 5)
+        target = p
+        running = true
+        dodgeWalk = true
+        dodgeSpeed = max(60 * unit, d / 0.4)
+    }
+
+    /// Moves him smoothly to `p`, legs still (slipping behind an edge, peeking, popping back out). `easeOut`:
+    /// he starts fast and settles, as when thrown into his corner.
+    private func slideTo(_ p: CGPoint, _ duration: Double, _ now: Double, easeOut: Bool = false) {
+        slide = (pos, p, now, reduceMotion ? 0.001 : duration, easeOut)
+    }
+
+    private func updateSlide(_ now: Double) {
+        guard let s = slide else { return }
+        let k = CGFloat(min(1, (now - s.start) / s.duration))
+        let e = s.easeOut ? 1 - (1 - k) * (1 - k) * (1 - k) : k * k * (3 - 2 * k)
+        pos = CGPoint(x: s.from.x + (s.to.x - s.from.x) * e, y: s.from.y + (s.to.y - s.from.y) * e)
+        if k >= 1 { slide = nil }
+    }
+
+    /// At the corner: he slips behind the edge (no walking), then peeks out now and then (see `.peek`).
+    private func startHide(_ now: Double) {
+        guard let h = hide else { return }
+        start(.peek, now, .infinity)
+        hideSeen = 0
+        hideHurt = false
+        hideNap = false
+        hideWelcomeUntil = 0
+        peekOut = false
+        peekCheer = false
+        peekNext = now + .random(in: 1.4...2.4)
+        slideTo(hidePoint(h, peek: false), 0.24, now)
+        if !quietHide {
+            say(h.fades ? txt.fade.randomElement()! : txt.hide.randomElement()!, 3.6)
+            lastHideHint = now
+        } else if now - lastHideHint > 600 {
+            say(h.fades ? txt.fadeHint : txt.hideHint, 2.6)     // without a word, but not without a clue
+            lastHideHint = now
+        }
+        quietHide = false
+    }
+
+    /// Back out to his corner, in one smooth move, saying hello when the pointer called him.
+    private func leaveHiding(_ now: Double, greet: Bool) {
+        guard let h = hide else { return }
+        hide = nil
+        peekOut = false
+        peekCheer = false
+        hideNap = false
+        let welcoming = now < hideWelcomeUntil
+        hideWelcomeUntil = 0
+        slideTo(h.door, 0.24, now)
+        if greet && welcoming {
+            // Called out while he welcomes you back: a wave, and his news stay on show.
+            start(.wave, now, 2)
+            hop(0.5)
+        } else if greet && hideSeen > sulkDelay {
+            // Left hiding for ages while you were there: a little sulk first (turned away), then he forgives.
+            sulkDir = mouse.x > h.door.x ? -1 : 1
+            feel(.sulk, .idle, now, 2.4)
+            say(txt.sulk.randomElement()!, 2.4)
+        } else if greet {
+            start(.wave, now, 2)
+            say(txt.greet.randomElement()!, 2.4)
+            hop(0.5)
+        } else {
+            start(.idle, now, 0.3)      // then on to wherever he is going
+        }
+    }
+
+    /// Out of hiding, called by the pointer or from the menu: saying hello, sulking, waving that he forgives you, or
+    /// doing what you asked. Nothing sends him back in before it is over (see `tick`, `runCheck`).
+    private var greeting: Bool { feeling == .sulk || (visit != nil && (act == .wave || CACurrentMediaTime() < showUntil)) }
+
+    /// Hidden this long while you were there (`hideSeen`), he sulks a moment when you call him out: 3 minutes
+    /// at his usual affection, more the fonder he is of you, never under 2 min 30.
+    private var sulkDelay: Double { max(150, 60 + 200 * mood.affection) }
+
+    /// His own spot is clear again (or moving aside was switched off): a dash back there.
+    private func comeBackHome() {
+        let now = CACurrentMediaTime()
+        dodge = nil
+        if hiding { leaveHiding(now, greet: false); return }      // out first: the dash follows
+        hide = nil
+        guard let h = home, act != .dragged, act != .alert, hypot(h.x - pos.x, h.y - pos.y) > 2 else { return }
+        walkAside(to: h, now)
+    }
+
+    /// The pointer (or a click) found him hiding: out he pops into his corner and says hello. Once the pointer
+    /// has gone, he goes back in if his corner is still taken (see `scanned`).
+    private func comeOut(_ now: Double) {
+        guard let h = hide else { return }
+        visit = (h, false)
+        leaveHiding(now, greet: true)
+    }
+
+    /// Hiding, a Claude session just finished: his next peek comes now, smiling (no animation of its own: the
+    /// usual peek, brought forward). Faded in his corner he has no peeks; Claude waiting, he is out already.
+    private func peekWithSmile(_ now: Double) {
+        // Napping, you are away: nobody to smile at (his news wait for your return).
+        guard hiding, let h = hide, !h.fades, !hideNap, !(claudeMode == .waiting && !alertAcknowledged) else { return }
+        peekCheer = true
+        if peekOut { peekNext = max(peekNext, now + 1.6) } else { peekNext = min(peekNext, now) }
+    }
+
+    /// Hiding: how long the pointer must rest on him to call him out, and how fast it may move meanwhile
+    /// (points per second, smoothed) without being taken for a pointer passing by.
+    private static let callOutHover: Double = 0.5
+    private static let passingSpeed: CGFloat = 220
+    /// Hiding: how long he stays in between two peeks, and how long a peek lasts.
+    private static let peekEvery = 3.0...6.0, peekFor = 1.3...2.4
+
+    /// Within 2 points of an edge of the screen it is on: where scroll bars, window handles and hot corners are.
+    private func atScreenEdge(_ m: CGPoint) -> Bool {
+        guard let f = NSScreen.screens.first(where: { NSMouseInRect(m, $0.frame, false) })?.frame else { return false }
+        return min(m.x - f.minX, f.maxX - 1 - m.x, m.y - f.minY, f.maxY - 1 - m.y) <= 2
+    }
+
+    /// For checking: `/test/oups` looks under him now, `/test/pardon` as if his corner were covered (he moves
+    /// a little along its edges), `/test/cache` hides him as if there were no room in his corner (no
+    /// screenshot needed); `/test/cache-haut` (or `-bas`, `-gauche`, `-droite`): past that edge, even where it
+    /// would not be chosen; `/test/cache-efface`: faded in his corner, as when no edge will do;
+    /// `/test/cache-sourire`: already hidden, as if a Claude session had just finished (a smiling peek, now).
+    func testDodge(force: Bool) { requestCheck("test", after: 0, force: force) }
+    func testHide(_ edge: String? = nil) {
+        if edge == "sourire" { peekWithSmile(CACurrentMediaTime()); return }
+        // Already hidden: as if he had napped there while you were away 20 minutes, and you were back.
+        if edge == "retour" {
+            if hiding { hideNap = true; cameBack(20 * 60, CACurrentMediaTime()) }
+            return
+        }
+        guard !wander, let h0 = home else { return }
+        let dirs = ["haut": CGPoint(x: 0, y: 1), "bas": CGPoint(x: 0, y: -1), "gauche": CGPoint(x: -1, y: 0), "droite": CGPoint(x: 1, y: 0)]
+        let h = edge == "efface" ? Hide(door: h0, dir: .zero, edge: 0) : hidePlace(nil, only: edge.flatMap { dirs[$0] })
+        if hiding { hide = nil; dodge = nil; start(.idle, CACurrentMediaTime(), 0.1) }
+        oops(to: h.door, hide: h, CACurrentMediaTime())
+        dodgeLog = ["raison": "test", "decision": "(test) se cache derrière le bord \(h.name)"]
+        dodgeLogAt = CACurrentMediaTime()
+    }
+
+    /// `/test/coin-haut-gauche` (or `-haut-droite`, `-bas-gauche`, `-bas-droite`): as if thrown into that corner.
+    func testCorner(_ name: String) {
+        guard !wander, !isDragging else { return }
+        let now = CACurrentMediaTime()
+        let p = ScreenCorners.point(name, on: screen(for: anchor))
+        if hiding { hide = nil; peekOut = false }
+        setHome(p)
+        let c = home ?? pos, d = hypot(c.x - pos.x, c.y - pos.y)
+        let flight = min(0.45, max(0.2, Double(d) / 1600))
+        if d > 1 { slideTo(c, flight, now, easeOut: true) }
+        start(.idle, now, 1.8)
+        hop(0.6)
+        requestCheck("posé dans son coin", after: flight + 0.6)
+    }
+
+    /// For `GET /state` (in `esquive`): his rhythms, mood and quiet mode.
+    private var behaviorState: [String: Any] {
+        var humeur = mood.state
+        humeur["boude_apres_cache_s"] = Int(sulkDelay)
+        humeur["derniers_changements"] = moodLog
+        if waitMinutes > 0 { humeur["attente_de_claude_comptee_min"] = waitMinutes }
+        let now = CACurrentMediaTime(), keys = keyIdle(now)
+        let quiet: [String: Any] = [
+            "actif": quietReason(now).map { "oui : \($0)" } ?? "non",
+            "frappe": typingRun >= 2 && keys < 3 ? "rafale en cours (\(typingRun) s)"
+                : keys < 1e6 ? "aucune rafale (dernière touche il y a \(Int(keys)) s)" : "illisible : pas de mode discret à la frappe",
+        ]
+        let film: [String: Any] = ["app_en_plein_ecran": fullScreenApp ?? "non", "regard": video.found,
+                                   "bip": filmAway ? "parti le temps de la vidéo" : video.playing && videoCard ? "sorti pour la carte" : "là",
+                                   "pastille": videoMark?.isVisible == true]
+        return ["video": film, "rythme": rhythm.state, "humeur": humeur, "mode_discret": quiet, "absence": absenceState(now)]
+    }
+
+    /// For `GET /state` (in `esquive.comportement`): your absence as he sees it, his nap, your last return.
+    private func absenceState(_ now: Double) -> [String: Any] {
+        let wall = Date()
+        var d: [String: Any] = ["derniere_presence": Self.clock.string(from: presence.last),
+                                "derniere_presence_il_y_a_s": Int(wall.timeIntervalSince(presence.last))]
+        if let since = presence.awaySince {
+            let away = wall.timeIntervalSince(since)
+            d["debut_absence"] = Self.clock.string(from: since)
+            d["absent_depuis_s"] = Int(away)
+            d["au_retour"] = away >= Self.welcomeAfter ? "accueil (\(act == .sleep ? "yeux en cœur" : hideNap ? "coup d'œil de sa cachette, yeux en cœur" : "phrase seule") et « pendant ton absence »)"
+                : "rien (accueil après \(Int(Self.welcomeAfter)) s d'absence, dans \(Int(Self.welcomeAfter - away)) s)"
+        } else {
+            d["debut_absence"] = "aucune : tu es là"
+        }
+        if act == .sleep {
+            d["sieste"] = (wakeOnAnyInput ? "se prolonge tant que tu es absent ou que l'écran n'est pas vu, réveil à ton retour"
+                : "fin dans \(max(0, Int(actEnd - now))) s (prolongée si tu es absent)")
+                + stillState
+        } else if hideNap {
+            d["sieste"] = "caché derrière son bord, jusqu'à ton retour" + stillState
+        }
+        if hiding { d["cache_toi_present_s"] = Int(hideSeen) }
+        if let r = lastReturn {
+            d["dernier_retour"] = "\(Self.clock.string(from: r.at)), après \(Int(r.away / 60)) min : \(r.did)"
+        }
+        d["cafe_aujourd_hui"] = coffeeDay == today ? "bu" : rhythm.morning(wall) ? "à son prochain moment calme, toi présent" : "pas encore l'heure"
+        return d
+    }
+
+    private var stillState: String {
+        dozing ? " ; personne devant le Mac depuis 5 min : ni z ni respiration, boucle à 4 Hz" : ""
+    }
+
+    /// For `GET /state`.
+    var dodgeState: [String: Any] {
+        var d: [String: Any] = ["derniere_verification": dodgeLog]
+        if dodgeLogAt > 0 { d["il_y_a_s"] = ((CACurrentMediaTime() - dodgeLogAt) * 10).rounded() / 10 }
+        d["active"] = !dodgeEnabled ? "non (désactivée dans le menu)" : wander ? "non (mode balade)"
+            : !ContentWatch.supported ? "non (macOS 14 minimum)" : "oui"
+        d["autorisation_enregistrement_ecran"] = ContentWatch.allowed ? "oui"
+            : "non (Réglages › Confidentialité et sécurité › Enregistrement de l'écran et de l'audio système)"
+        d["captures"] = content.scans
+        if let h = checkHeld, checkAt < .infinity { d["verification_differee"] = h }
+        d["defilements"] = ["vus": content.scrolls, "pres_de_son_coin": content.scrollsNear, "ecoute": content.listening ? "oui" : "non",
+                            "regards_sans_effet_de_suite": idleScrolls, "ecart_entre_deux_regards_s": scrollGap] as [String: Any]
+        d["declencheurs"] = triggers
+        d["coin"] = wander ? "aucun (mode balade)" : cornerName
+        d["ecran"] = home.map { screen(for: $0).localizedName } ?? "?"
+        d["coins_par_ecran"] = corners.state
+        d["comportement"] = behaviorState
+        if let h = hide {
+            d["etat"] = !hiding ? "en route vers sa cachette (bord \(h.name))"
+                : h.fades ? "effacé dans son coin, les clics passent à travers"
+                : "caché derrière le bord \(h.name), \(peekOut ? "jette un œil" : "attend") (survole-le pour le faire sortir)"
+        } else if visit != nil {
+            d["etat"] = "sorti dire coucou : se recache quand la souris s'en va (si son coin est toujours pris)"
+        } else {
+            d["etat"] = dodge != nil ? "poussé un peu dans son coin" : "dans son coin"
+        }
+        if let h = home, let p = dodge { d["ecart_pt"] = Int(hypot(p.x - h.x, p.y - h.y)) }
+        d["ecart_max_pt"] = Int(cornerReach)
+        let now = CACurrentMediaTime()
+        if dodge != nil {
+            d["hors_de_son_coin_depuis_s"] = Int(now - dodgeSince)
+            d["retour"] = "dès que son coin est libre (il regarde au moins toutes les \(Int(Self.lookAgainEvery)) s, toi présent)"
+        }
+        if hiding, hide?.fades == false {
+            d["coup_d_oeil"] = ["en_ce_moment": hideNap ? "endormi (tu es absent)" : peekOut ? "dehors" : "caché",
+                                "sourire": peekCheer ? "oui : une session Claude vient de finir" : "non",
+                                "prochain_changement_dans_s": max(0, Int((peekNext - now).rounded()))]
+        }
+        d["app_au_premier_plan"] = frontApp ?? "?"
+        d["oups_par_app"] = oopsByApp.filter { now - $0.value < Self.oopsMemory }
+            .mapValues { "il y a \(Int(now - $0)) s : sans s'excuser encore \(Int(Self.oopsMemory - (now - $0))) s" }
+        return d
+    }
+
+    // MARK: - Layout
+
+    /// Bip's own area (sprite or 3D view), at the bottom centre of the window: wide enough for what the 3D draws on
+    /// his right (the key light's shadow, the laptop: `Bip3D.reachRight`), which the largest size used to cut off.
+    private var areaSize: NSSize {
+        let w = max(14 * unit + 40, 250, 2 * (Bip3D.reachRight * 9.6 * unit).rounded(.up))
+        return NSSize(width: (w / 2).rounded() * 2, height: (15.5 * unit + 92).rounded())
+    }
+    /// The window also holds the session bubbles beside and above him (transparent, clicks pass through),
+    /// taller while the column needs it (see `fitColumn`).
+    private var winSize: NSSize {
+        let a = areaSize
+        return NSSize(width: a.width + 2 * 330, height: a.height + 150 + columnExtra)
+    }
+    /// What the window has grown by for the column of bubbles (cards stacked up), in steps of 40 points.
+    private var columnExtra: CGFloat = 0
+    /// For `GET /state` (`colonne`): the room the column has on screen, what the window grew by, folded cards.
+    var columnState: [String: Any] {
+        ["place_ecran_pt": stack.room < 1e6 ? Int(stack.room) : -1, "fenetre_agrandie_pt": Int(columnExtra),
+         "hauteur_colonne_pt": Int(stack.reach), "cartes_repliees": stack.folded.sorted(),
+         "cartes_rangees": stack.putAway, "ordre": stack.order, "tenue_par_la_souris": stack.held]
+    }
+    /// Since when the column has needed less room: the window shrinks back a moment later, once a card on
+    /// its way out has gone.
+    private var columnShrinkSince: Double?
+    private var feetPad: CGFloat { ((style == .threeD ? 2.4 : 1.2) * unit).rounded() }
+    private var spriteRect: NSRect {
+        NSRect(x: pos.x - 7 * unit, y: pos.y + jumpH, width: 14 * unit, height: 9 * unit)
+    }
+
+    private func relayout() {
+        let s = winSize
+        window.setContentSize(s)
+        container.frame = NSRect(origin: .zero, size: s)
+        view.frame = container.bounds
+        stack.frame = container.bounds
+        layout3D()
+        resnapHome()                                 // his corner depends on his size
+        if hiding, let h = hide {
+            slide = nil
+            pos = hidePoint(h, peek: peekOut)       // how far he shows depends on his size
+        } else if hide == nil {
+            pos = clamp(pos, screen(for: anchor).visible)
+        }
+        resetImages()
+        placeWindow()
+    }
+
+    /// His window grows with the column of bubbles (cards waiting for you, stacked up), never past the
+    /// visible area of his screen: above him in a bottom corner, below him in a top one. A column that would
+    /// still not fit keeps a single card open (see `BubbleStack.room`), so a card never loses its top. Grows
+    /// at once, shrinks back 0.6 s after the column did. Nothing moves on screen: in a bottom corner the
+    /// window keeps its bottom; in a top one it keeps its top, and what is inside moves the other way.
+    private func fitColumn(_ now: Double, _ vf: NSRect, below: Bool) {
+        let f = window.frame, base = winSize.height - columnExtra
+        let start = f.minY + stack.anchor.y
+        // His words at the column's end are in his window too.
+        let words = speechSpot.map { below ? stack.anchor.y - $0.minY : $0.maxY - stack.anchor.y } ?? 0
+        let reach = max(stack.reach, words) + 6
+        let need = below ? (f.maxY - base) - (start - reach) : start + reach - (f.minY + base)
+        let cap = below ? (f.maxY - base) - vf.minY : vf.maxY - (f.minY + base)
+        let want = max(0, min(cap, (need / 40).rounded(.up) * 40))
+        if want < columnExtra {
+            let since = columnShrinkSince ?? now
+            columnShrinkSince = since
+            guard now - since >= 0.6 else { return }
+        }
+        columnShrinkSince = nil
+        guard want != columnExtra else { return }
+        let areaY0 = areaY
+        columnExtra = want
+        let s = winSize
+        window.setFrame(NSRect(x: (pos.x - s.width / 2).rounded(), y: (pos.y - feetPad - areaY).rounded(),
+                               width: s.width, height: s.height), display: false)
+        container.frame = NSRect(origin: .zero, size: s)
+        view.setFrameSize(s)
+        stack.frame = container.bounds
+        let dy = areaY - areaY0
+        if dy != 0 {
+            stack.shift(dy)
+            if let b = bip3D {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                b.layer.frame.origin.y = areaY
+                CATransaction.commit()
+            }
+        }
+        lastSig = nil
+    }
+
+    private func resetImages() {
+        scale = max(1, window.backingScaleFactor)
+        poseCache.removeAll()
+        particleCache.removeAll()
+        shownPose = nil
+        shownBubble = nil
+        lastSig = nil
+        for l in [view.shadowLayer, view.spriteLayer, view.bubbleLayer] + particleLayers { l.contentsScale = scale }
+        layout3D()
+    }
+
+    /// Where his own area sits in the window: at the bottom, or at the top in a top corner (and while he
+    /// hangs from the top edge), so that his bubbles have room below him.
+    private var areaY: CGFloat { roomBelow ? winSize.height - areaSize.height : 0 }
+
+    /// His window follows him everywhere, and so do his bubbles in it: when he moves aside, hides past an edge, peeks
+    /// out and comes back, they stay right beside him.
+    private func placeWindow() {
+        let s = winSize
+        let o = NSPoint(x: (pos.x - s.width / 2).rounded(), y: (pos.y - feetPad - areaY).rounded())
+        guard window.frame.origin != o else { return }
+        let vf = screen(for: anchor).visible, below = roomBelow, y = columnY(vf, below)
+        window.setFrameOrigin(o)
+        // Past the bottom or the top edge, they stop there while he goes on: still on the screen, in the same step.
+        let dy = columnY(vf, below) - y
+        if dy != 0 { stack.shift(dy) }
+    }
+
+    /// Where the column of bubbles starts in the window: beside him, but never outside the visible area `vf`.
+    private func columnY(_ vf: NSRect, _ below: Bool) -> CGFloat {
+        (below ? min(areaY + feetPad + 9.4 * unit, vf.maxY - window.frame.minY - 6)
+            : max(areaY + feetPad + 4, vf.minY - window.frame.minY + 6)).rounded()
+    }
+
+    /// On the run for more than a moment ("Come here", a stroll), his window takes his bubbles along, and their glass
+    /// is rendered again at each step, 60 times a second. They are put away for the run and back as he arrives, or
+    /// as soon as Claude needs you: a card that waits for you always shows. Not for a dash aside (0.4 s): they
+    /// would only flash.
+    private func putBubblesAway() {
+        if act != .walk || claudeMode == .waiting {
+            if stack.isHidden { stack.isHidden = false }
+        } else if !stack.isHidden, walkSpeed > 0, let t = target, hypot(t.x - pos.x, t.y - pos.y) > walkTop * 0.5 {
+            stack.isHidden = true
+        }
+    }
+
+    private func screen(for p: CGPoint) -> NSScreen {
+        ScreenGeometry.screen(at: p) ?? NSScreen.main ?? NSScreen.screens[0]
+    }
+
+    private func clamp(_ p: CGPoint, _ vf: NSRect) -> CGPoint {
+        let minX = vf.minX + 7 * unit + 4, maxX = vf.maxX - 7 * unit - 4
+        let minY = vf.minY + feetPad + 2, maxY = vf.maxY - 10 * unit
+        return CGPoint(x: min(max(p.x, minX), max(minX, maxX)),
+                       y: min(max(p.y, minY), max(minY, maxY)))
+    }
+
+    // MARK: - Loop
+
+    @objc private func tick() {
+        let now = CACurrentMediaTime()
+        tickGap = now - lastTick
+        let dt = CGFloat(min(tickHz < 20 ? 0.08 : 0.05, max(0, tickGap)))
+        lastTick = now
+        ticks += 1
+
+        let m = NSEvent.mouseLocation
+        let moved = hypot(m.x - mouse.x, m.y - mouse.y)
+        if moved > 0.5 { lastMouseMove = now }
+        if dt > 0 { pointerSpeed += (moved / dt - pointerSpeed) * min(1, dt / 0.12) }
+        mouse = m
+        // Faded in his corner, he is not there for the pointer: clicks and hovering go to what is under him.
+        // Hiding past an edge, a pointer pressed against the screen's edge (scroll bars, window handles, hot
+        // corners) is not for him either.
+        let over = !faded && !filmAway && spriteRect.insetBy(dx: -2, dy: -2).contains(m) && !(hiding && atScreenEdge(m))
+        // Hiding, the bit of him that shows lets every click through to what is under it.
+        let catches = over && !hiding
+
+        // Session bubbles grow on the side with more room, and go with him even past an edge (see `placeWindow`).
+        let a = anchor
+        bubbleSide = a.x > screen(for: a).frame.midX ? -1 : 1
+        stack.side = bubbleSide
+        bip3D?.tightSide = bubbleSide
+        // In a top corner: from his head down, beside him (above him they would run under the menu bar).
+        let vfa = screen(for: a).visible
+        let below = roomBelow
+        stack.downward = below
+        // In 3D, the bubbles start past what he draws on their side (`Bip3D.tightSide`), and their column curves
+        // in towards his head only as far as that.
+        let reach = bip3D?.reach(bubbleSide)
+        let gap = max(7 * unit + 12, (reach ?? 0) + 4)
+        stack.inwardMax = reach.map { gap - $0 - 2 } ?? .infinity
+        stack.anchor = NSPoint(x: (container.bounds.width / 2 + bubbleSide * gap).rounded(), y: columnY(vfa, below))
+        // From where the column starts to the edge of the visible area: what it may take on screen.
+        let columnStart = window.frame.minY + stack.anchor.y
+        stack.room = below ? columnStart - vfa.minY - 6 : vfa.maxY - 6 - columnStart
+        // Nobody can see them (screen locked, displays asleep): the bubbles wait, untouched, until the screen is
+        // back (see `setUnseen`). Every change since is caught up at that tick: modes, layout, the buttons' guard.
+        // Put away for a long run (see `putBubblesAway`), they are under no pointer.
+        let away = stack.isHidden
+        let overBubble = !unseen && stack.tick(mouse: away ? NSPoint(x: -1e6, y: -1e6)
+            : NSPoint(x: m.x - window.frame.minX, y: m.y - window.frame.minY)) && !away
+        bubbleHovered = overBubble
+
+        // Something dragged from elsewhere passes near Bip: he fades away and lets the drop through.
+        let pressed = NSEvent.pressedMouseButtons & 1 != 0
+        if pressed && !pressWasDown { pressOutside = !(catches || overBubble); pressStart = m }
+        // A click elsewhere may bring another window (or page) forward: worth a look under him.
+        if !pressed && pressWasDown && pressOutside && dodgeEnabled && !wander { content.clicked() }
+        pressWasDown = pressed
+        let foreignDrag = pressed && pressOutside && hypot(m.x - pressStart.x, m.y - pressStart.y) > 6
+        let film = filmAway
+        let fade: CGFloat = film ? 0 : foreignDrag && spriteRect.insetBy(dx: -40, dy: -40).contains(m) ? 0.15 : 1
+        winAlpha += (fade - winAlpha) * min(1, dt * 10)
+        if film, winAlpha < 0.01 { winAlpha = 0 }
+        if abs(window.alphaValue - winAlpha) > 0.004 || (winAlpha == 0 && window.alphaValue != 0) { window.alphaValue = winAlpha }
+        followVideo()
+        // Faded in his corner: only Bip himself, his session bubbles stay readable.
+        let bodyFade: CGFloat = faded ? (peekOut ? 0.7 : 0.28) : 1
+        bodyAlpha = abs(bodyFade - bodyAlpha) < 0.004 ? bodyFade : bodyAlpha + (bodyFade - bodyAlpha) * min(1, dt * 8)
+        if view.alphaValue != bodyAlpha { view.alphaValue = bodyAlpha }
+
+        hoverStart = (over && !isDragging && !foreignDrag) ? (hoverStart ?? now) : nil
+        // Hiding, only a pointer that lingers on him calls him out: one passing by on its way somewhere,
+        // or a button held down (a scroll bar dragged, say), starts the count again.
+        if hiding, hoverStart != nil, pressed || pointerSpeed > Self.passingSpeed { hoverStart = now }
+        if over { lastOver = now }
+        // Peeking past the edge: the pointer resting on him brings him back.
+        if hiding, let hs = hoverStart, now - hs >= Self.callOutHover { comeOut(now) }
+        // Out to say hello: the pointer gone a moment, he looks whether his corner is still taken; not before his
+        // hello is over, nor his sulk and the wave that forgives you (hidden again halfway, he never would).
+        if let v = visit, !v.asked, hoverStart == nil, now - lastOver > 1.5, !isDragging, act != .dragged,
+           !greeting {
+            visit?.asked = true
+            requestCheck("souris partie après le coucou", after: 0)
+        }
+
+        if now - lastClockCheck > 1 && window.backingScaleFactor != scale { resetImages() }
+        if !isDragging && now - lastClockCheck > 1 && !NSScreen.screens.contains(where: { $0.frame.contains(anchor) }) {
+            ScreenGeometry.forget()
+            screenGone()        // his display went away: to his corner on the main one
+        }
+
+        lookAgain(now)
+        if now >= checkAt { runCheck(now) }
+        updateSlide(now)
+        followThrow()
+        updateBrain(now, dt)
+        if roomBelow != wasRoomBelow {      // top corner or upside down: Bip at the top of his window, bubbles below
+            wasRoomBelow = roomBelow
+            layout3D()
+            lastSig = nil
+        }
+        updateJump(now, dt)
+        updateParticles(dt)
+        if let b = bubble, now >= b.end { bubble = nil }
+        updatePose(now, dt)
+        placeWindow()
+        putBubblesAway()
+        placeSpeech()
+        fitColumn(now, vfa, below: below)
+        updateDeskRun(now, dt)
+        updateLookUp(now, dt)
+        // Tucked in behind the edge, only a sliver of him shows: one look at his pose a second is plenty there.
+        let tucked = hiding && !faded && !peekOut && slide == nil && now - lastMoving > 0.3
+        if !unseen, !tucked || now - last3D >= 1 { update3D(now) }
+
+        // The 3D view draws itself: the 2D layers only change for the pixel sprite, particles and speech.
+        // (Touching them every tick made the window server recompose the window 60 times a second.)
+        // (Of the 3D's pose, only sitting counts here: his speech bubble comes down with his head.)
+        var seat = Pose()
+        seat.crouch = pose.crouch && bubble != nil
+        let sig = RenderSig(pose: style == .pixel ? pixelPose : seat, jump: style == .pixel ? jumpH.rounded() : 0,
+                            bubble: bubble?.text, bubbleAlpha: (bubbleAlpha(now) * 50).rounded() / 50, unit: unit,
+                            bubbleWindow: bubble != nil ? window.frame.origin : .zero,
+                            bubbleSpot: bubble != nil ? speechSpot : nil)
+        // Particles (hearts, z, notes) are small pixel sprites: 20 fps is plenty for them.
+        let particlesDue = (!particles.isEmpty || particlesShown) && now - lastParticleDraw >= 1.0 / 20 - 0.003
+        if !unseen, sig != lastSig || particlesDue {
+            lastSig = sig
+            updateLayers(now)
+            layerUpdates += 1
+            if particlesDue { lastParticleDraw = now }
+        }
+        if now - statsStart >= 2 {
+            let span = now - statsStart
+            renderStats = ["calques_par_s": Int((Double(layerUpdates) / span).rounded()),
+                           "images_3d_par_s": Int((Double((bip3D?.framesPresented ?? 0) - frames3DAtStart) / span).rounded()),
+                           "clignements_sans_3d": bip3D?.lidBlinks ?? 0,
+                           "boucle_par_s": Int((Double(ticks) / span).rounded())]
+            statsStart = now
+            layerUpdates = 0
+            ticks = 0
+            frames3DAtStart = bip3D?.framesPresented ?? 0
+        }
+
+        // Only catch clicks when the pointer is on the bot itself.
+        let wantMouse = !film && (((catches || overBubble) && !foreignDrag) || isDragging || mouseIsDown)
+        if window.ignoresMouseEvents == wantMouse { window.ignoresMouseEvents = !wantMouse }
+
+        pointerNear = spriteRect.insetBy(dx: -160, dy: -160).contains(m)
+        // A button held down only matters near him: something dragged from elsewhere fades him within 40 points
+        // (60 ticks a second from 160 points away, so the fade starts on time). A text selection, a window
+        // dragged at the other end of the screen leave his loop as it was.
+        let moving = act == .walk || act == .dragged || act == .dance || act == .wave || act == .stretch || act == .oops
+            || slide != nil || jumpH > 0 || isDragging || mouseIsDown || (pressed && pointerNear)
+            || abs(winAlpha - fade) > 0.01 || bodyAlpha != bodyFade
+            || deskRun != nil || lookUp != lookUpTarget || feeling == .party || feeling == .dizzy || dizzyFromDrag
+        if moving { lastMoving = now }
+        // Calm, with the pointer away from him and nothing on show, 15 ticks a second keep his breathing and
+        // gaze smooth. Back to 30 as the pointer comes near (it is still 160 points away), while his speech
+        // bubble fades in or out (its glass holds still in between), for particles, or a blink (from just before
+        // it starts). Dozing (nobody at the Mac), 4 once nothing is on show any more: the pointer near him has not
+        // moved for 5 minutes.
+        let showing = speechFading(now) || !particles.isEmpty || particlesShown
+        let lively = pointerNear || showing
+            || (!asleep && (now > nextBlink - 0.1 || now < blinkUntil + 0.15))
+        // (Peeking out and back in, his window slides and nothing in him has to settle afterwards.)
+        let settle = hiding ? 0.1 : 0.6
+        setTickRate(unseen ? Self.unseenRate : now - lastMoving < settle ? 60 : dozing && !showing ? 4 : lively ? 30 : 15)
+    }
+
+    /// Screen locked, displays asleep, another user on the Mac: `unseen` until it's over, then a look under him
+    /// (what is in his corner may have changed meanwhile).
+    private func watchUnseen() {
+        let ws = NSWorkspace.shared.notificationCenter, dist = DistributedNotificationCenter.default()
+        let pairs: [(NotificationCenter, Notification.Name, String, Bool)] = [
+            (ws, NSWorkspace.screensDidSleepNotification, "écrans en veille", true),
+            (ws, NSWorkspace.screensDidWakeNotification, "écrans en veille", false),
+            (ws, NSWorkspace.sessionDidResignActiveNotification, "autre session", true),
+            (ws, NSWorkspace.sessionDidBecomeActiveNotification, "autre session", false),
+            (dist, Notification.Name("com.apple.screenIsLocked"), "écran verrouillé", true),
+            (dist, Notification.Name("com.apple.screenIsUnlocked"), "écran verrouillé", false),
+        ]
+        for (center, name, why, on) in pairs {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.setUnseen(why, on)
+                self?.updateVideoWatch()
+            }
+        }
+        // Launched while the screen is locked (at login, say).
+        if let d = CGSessionCopyCurrentDictionary() as? [String: Any], (d["CGSSessionScreenIsLocked"] as? Bool) == true {
+            setUnseen("écran verrouillé", true)
+        }
+    }
+
+    private func setUnseen(_ why: String, _ on: Bool) {
+        if on { unseenWhy.insert(why) } else { unseenWhy.remove(why) }
+        let was = unseen
+        unseen = !unseenWhy.isEmpty
+        guard unseen != was else { return }
+        updateScrollWatch()
+        if unseen {
+            setTickRate(Self.unseenRate)
+        } else {
+            lastMoving = CACurrentMediaTime()       // back to full speed at once
+            if let models = unseenSessions {
+                unseenSessions = nil
+                updateSessions(models)
+            }
+            stack.backInView()
+            setTickRate(60)
+            requestCheck("écran de retour", after: 0.8)
+        }
+    }
+
+    /// Why he is not drawing, for `GET /state`.
+    var unseenState: String { unseen ? "non (" + unseenWhy.sorted().joined(separator: ", ") + ")" : "oui" }
+
+    private func layout3D() {
+        guard let b = bip3D else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let a = areaSize
+        b.layer.frame = NSRect(x: ((view.bounds.width - a.width) / 2).rounded(), y: areaY, width: a.width, height: a.height)
+        CATransaction.commit()
+        b.layout(size: a, unit: unit, feetPad: feetPad, scale: max(1, window.backingScaleFactor))
+    }
+
+    /// His 3D pose is worked out every tick, but given to SceneKit and drawn only when Bip visibly moved
+    /// (each frame also costs the window server a screen recomposition). Ceiling: 60 fps in action,
+    /// 30 when calm, 15 asleep.
+    private func update3D(_ now: Double) {
+        guard let b = bip3D else { return }
+        let mood = face3D(now)
+        let busy = act == .walk || act == .dragged || act == .dance || act == .wave || act == .stretch || act == .oops
+            || (slide != nil && !hiding) || jumpH > 0 || deskRun != nil || lookUp != lookUpTarget || mood.confetti || mood.dizzy
+        let cap: Double = busy ? 60 : (act == .sleep ? 15 : 30)
+        let dt = CGFloat(min(0.1, now - last3D))
+        last3D = now
+        var f = Bip3DFrame(pose: pose, act: act, lift: jumpH, walkDirX: walkDir.x,
+                           running: running, now: now, dt: dt, maxFps: cap,
+                           run: deskRun?.k ?? 0, runDir: deskRun?.dir ?? 0, runRate: deskRun?.rate ?? 0,
+                           lookUp: lookUp, actTime: CGFloat(now - actStart), hang: hanging ? 1 : 0, mood: mood)
+        f.still = dozing
+        if let h = hopPrep { f.prep = CGFloat(sin(.pi / 2 * min(1, max(0, 1 - (h.at - now) / Self.prepTime)))) }
+        f.impact = landBlow
+        landBlow = 0
+        f.stride = walkTop > 0 ? min(1, walkSpeed / walkTop) : 1
+        f.work = work
+        f.cheer = act == .code && now < cheerUntil
+        f.sway = pointerNear
+        f.blinkOf = pose.eyes == .closed ? blinkOf : nil
+        b.update(f)
+    }
+
+    /// What his 3D face shows: brows and a mouth for what he is doing, and the feeling of the moment.
+    private func face3D(_ now: Double) -> Mood3D {
+        var m = Mood3D()
+        switch act {
+        case .idle: (m.brows, m.mouth) = (.soft, .smile)
+        case .look: (m.brows, m.mouth) = (.flat, .smile)
+        case .think: (m.brows, m.mouth) = (.focused, .flat)
+        case .walk:
+            if dodgeWalk && dodge != nil {
+                (m.brows, m.mouth) = (.worried, .wavy)      // scurrying out of the way
+                m.sweat = true
+            } else {
+                (m.brows, m.mouth) = (.soft, .smile)        // on his way, or back into his corner once it is free
+            }
+        case .sleep: break
+        case .dance, .wave: (m.brows, m.mouth) = (.soft, .grin)
+        case .code where now < cheerUntil:
+            (m.brows, m.mouth) = (.soft, .grin)                     // another session just finished
+        case .code:
+            switch work {
+            case .read: (m.brows, m.mouth) = (.focused, .flat)
+            case .run: (m.brows, m.mouth) = (.soft, .flat)          // leaning back, waiting for it to finish
+            case .web: (m.brows, m.mouth) = (.up, .smile)
+            case .edit, .other: (m.brows, m.mouth) = (.focused, typingNow ? .tongue : .flat)
+            }
+        case .dragged: (m.brows, m.mouth) = (.up, .o)
+        case .stretch: (m.brows, m.mouth) = (.soft, .yawn)
+        case .alert: (m.brows, m.mouth) = (.worried, .wavy)
+        case .oops:
+            if now - actStart < 0.22 { (m.brows, m.mouth) = (.up, .o) } else { (m.brows, m.mouth) = (.worried, .smile); m.sweat = true }
+        case .peek:
+            if claudeMode == .waiting && !alertAcknowledged { (m.brows, m.mouth) = (.worried, .wavy) }
+            else if hideNap { break }                                                   // asleep behind his edge
+            else if now < hideWelcomeUntil { m.hearts = true; m.mouth = .grin }         // you are back
+            else if peekOut && peekCheer { (m.brows, m.mouth) = (.soft, .grin) }      // a session finished
+            else { m.brows = peekOut ? .up : .soft }
+        }
+        if deskRun != nil { (m.brows, m.mouth) = (.focused, .smile) }
+        if lookUp > 0.5 { (m.brows, m.mouth) = (.up, .o) }          // Mission Control: wow
+        // Petted (the pointer resting on him): heart eyes.
+        let petted = (hoverStart.map { now - $0 > 0.8 } ?? false) && act != .sleep && act != .dragged && act != .alert && !hiding
+        if petted || feeling == .hearts { m.hearts = true; m.brows = .none; m.mouth = .grin }
+        switch feeling {
+        case .party?: (m.brows, m.mouth) = (.soft, .grin); m.confetti = !reduceMotion; m.hearts = false
+        case .dizzy?: m.dizzy = true; m.brows = .none; m.mouth = .wavy; m.hearts = false
+        case .yawn?: (m.brows, m.mouth) = (.soft, .yawn); m.hearts = false
+        case .coffee?: m.mug = true; if !m.hearts { (m.brows, m.mouth) = (.flat, .smile) }
+        case .sulk?: (m.brows, m.mouth) = (.angry, .pout); m.turn = sulkDir * 0.55; m.hearts = false
+        default: break
+        }
+        if act == .dragged && dizzyFromDrag { m.dizzy = true; m.brows = .none; m.mouth = .wavy }
+        return m
+    }
+
+    /// Seconds since you last touched the Mac: a key, the pointer, a click, a scroll (macOS's own counters,
+    /// read at most every 0.2 s; which key, Bip never sees). The count of any input costs about 20 µs: only
+    /// read when neither a key nor the pointer already says you are here.
+    private func userIdle(_ now: Double) -> Double {
+        if now - cachedIdle.at > 0.2 {
+            let keys = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
+            let cheap = min(now - lastMouseMove, keys)
+            let any = cheap < 1 ? cheap : Self.anyInput.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) } ?? keys
+            cachedIdle = (now, keys, any)
+        }
+        let since = now - cachedIdle.at
+        return min(now - lastMouseMove, cachedIdle.keys + since, cachedIdle.any + since)
+    }
+    private static let anyInput = CGEventType(rawValue: ~0)     // kCGAnyInputEventType
+
+    // MARK: - Brain
+
+    /// Claude's news wait at most this long for a feeling under way (a coffee, a party, a sulk, a dizzy spell).
+    private static let feelingGrace = 1.5
+
+    /// `waits`: work for Claude (coding, raising a hand) does not cut a feeling short, the mug or the confetti
+    /// gone from one frame to the next: the feeling goes on at most `feelingGrace`, ends (its extras fade out),
+    /// then the work begins. Anything else (an "oops", a grab) still ends it at once, as softly.
+    private func start(_ a: Act, _ now: Double, _ duration: Double, waits: Bool = true) {
+        if waits, a == .code || a == .alert, feeling != nil {
+            let at = min(actEnd, now + Self.feelingGrace)
+            if at > now {
+                pending = (a, duration, at)
+                actEnd = at
+                return
+            }
+        }
+        pending = nil
+        if a == .walk && act != .walk { walkSpeed = 0 }
+        if a == .alert && act != .alert { nudgeAt = now + .random(in: 45...60); nudgeUntil = 0 }
+        act = a
+        actStart = now
+        actEnd = now + duration
+        beatIndex = -1
+        followCursor = false
+        followCorner = false
+        called = false
+        greetOnArrive = false
+        wakeOnAnyInput = false
+        dozing = false
+        alertOnArrive = false
+        running = false
+        dodgeWalk = false
+        feeling = nil
+        if a != .walk { target = nil }
+    }
+
+    /// `a` for `duration`, with `f` on his face meanwhile.
+    private func feel(_ f: Feeling, _ a: Act, _ now: Double, _ duration: Double) {
+        start(a, now, duration)
+        feeling = f
+    }
+
+    private var today: String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        return "\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
+    }
+
+    /// His first quiet moment of the morning (around when you usually start: see `Rhythm`), with you there to
+    /// see it (not alone at dawn, not before he has welcomed you back): a coffee, once a day.
+    private func coffeeDue(_ now: Double) -> Bool {
+        coffeeDay != today && claudeMode == .idle && !unseen && userIdle(now) < Self.awayAfter && rhythm.morning(Date())
+    }
+
+    private func haveCoffee(_ now: Double) {
+        coffeeDay = today
+        UserDefaults.standard.set(coffeeDay, forKey: "coffeeDay")
+        feel(.coffee, .idle, now, 7)
+        sayAmbient(txt.coffee.randomElement()!, 3)
+    }
+
+    private func yawn(_ now: Double) {
+        feel(.yawn, .idle, now, 2.2)
+    }
+
+    /// Yawns: now and then, more in the evening (around when you usually stop), and more still when nothing
+    /// has happened for a while.
+    private func yawnWeight(_ now: Double) -> Double {
+        1.5 + (rhythm.evening(Date()) ? 4 : 0) + (now - lastExcite > 600 ? 4 : 0)
+    }
+
+    /// A change of mood for something that happened (not petting, not the slow drift), noted for `GET /state`.
+    private func moodHit(_ why: String, energy e: Double = 0, affection a: Double = 0) {
+        mood.nudge(energy: e, affection: a)
+        func signed(_ v: Double) -> String { v == 0 ? "=" : String(format: "%+.2f", v) }
+        moodLog = Array((moodLog + ["\(Self.clock.string(from: Date())) \(why) : énergie \(signed(e)), affection \(signed(a))"]).suffix(6))
+    }
+    private static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+
+    /// Once a minute: you were active in the last minute? Then it counts for your usual day (see `Rhythm`).
+    /// His mood: what wears him down costs a little once per episode, never by the minute, so it cannot run
+    /// down to nothing; a night, your absence, Claude waiting or him hiding while you are away cost nothing.
+    /// Sleep (in his corner or behind his edge) rests him.
+    /// Petting, parties and your return (see `updateBrain`, `cameBack`) do the rest, and between all that it
+    /// drifts back to the middle (see `Mood.minute`).
+    private func everyMinute(_ now: Double) {
+        let idle = userIdle(now), here = idle < Self.awayAfter && !unseen      // (not a key on the lock screen)
+        if here { rhythm.active(at: Date()) }
+        // Claude waiting for your answer, more than 2 minutes counted while you are there: once per wait.
+        if claudeMode == .waiting && !alertAcknowledged {
+            if here {
+                waitMinutes += 1
+                if waitMinutes == 3 { moodHit("Claude t'attend depuis 3 min", energy: -0.03, affection: -0.01) }
+            }
+        } else {
+            waitMinutes = 0
+        }
+        // Hidden more than 3 minutes while you were there: once per hiding.
+        if hiding, !hideHurt, hideSeen > 180 { hideHurt = true; moodHit("caché depuis 3 min, toi présent", affection: -0.02) }
+        if act == .sleep || hideNap { mood.nudge(energy: 0.01) }
+        // Nothing has happened for 10 minutes, you there and Claude resting (not while it works): once per lull.
+        else if here, claudeMode == .idle, now - lastExcite > 600, boredFor != lastExcite {
+            boredFor = lastExcite
+            moodHit("rien ne se passe depuis 10 min", energy: -0.02)
+        }
+        mood.minute()
+    }
+
+    private func nextActivity(_ now: Double) {
+        // Not while a card waits for your answer or the pointer is on a bubble: they would move with him. (An
+        // alert ending right now does not count.)
+        let held = cardHold(alert: false) != nil
+        // Claude Code comes first: Bip works while Claude works, and comes to you when Claude needs you.
+        if !wander {
+            if let h = home, !NSScreen.screens.contains(where: { $0.frame.contains(h) }) { home = cornerPoint(near: pos) }   // display unplugged
+            // Back to his spot first (or to where he moved aside), wherever he was interrupted, unless `held`.
+            if let d = dodge {
+                if hypot(d.x - pos.x, d.y - pos.y) > 2 { if !held { walkAside(to: d, now); return } }
+                else if hide != nil { startHide(now); return }      // at his corner: out of sight from there
+            } else if let h = home, hypot(h.x - pos.x, h.y - pos.y) > 2, !held {
+                walkAside(to: h, now); return
+            }
+        }
+        if claudeMode == .waiting && !alertAcknowledged { start(.alert, now, .infinity); return }
+        if claudeMode == .working { start(.code, now, 3600); return }
+        let quiet = quietReason(now) != nil     // you type: no stretch, no yawn
+        if coffeeDue(now) { haveCoffee(now); return }
+        let night = rhythm.night(Date())        // from when you usually stop until you usually start
+        // His mood (1 at its usual middle): full of energy he does more, tired he yawns and naps more and
+        // rests longer; fond of you, his eyes stay on you rather than wandering about.
+        let e = mood.energy, fond = mood.affection
+        let lively = 0.58 + 0.7 * e, tired = 1.6 - e, rest = 1.3 - 0.5 * e
+        if !wander {
+            // Stays put and lives quietly: breathing, glances, a stretch now and then, naps at night.
+            let calm: [Choice] = [
+                (30 * rest, "idle", { self.start(.idle, now, .random(in: 3...7) * rest) }),
+                (9 * lively * (1.42 - 0.7 * fond), "look", { self.start(.look, now, .random(in: 2.5...4)) }),
+                (4 * lively, "think", { self.start(.think, now, .random(in: 2.5...4)) }),
+                (quiet ? 0 : 2 * lively, "stretch", { self.start(.stretch, now, 1.4) }),
+                (quiet ? 0 : yawnWeight(now) * tired, "yawn", { self.yawn(now) }),
+                ((night ? 12 : 0.5) * tired, "sleep", { self.startSleep(now, long: false) }),
+            ]
+            if !pick(calm) { start(.idle, now, 3) }
+            return
+        }
+        let options: [(w: Double, id: String, run: () -> Void)] = [
+            (28 * lively, "walk", { self.walkRandom(now) }),
+            (16 * rest, "idle", { self.start(.idle, now, .random(in: 1.5...4)) }),
+            (10, "look", { self.start(.look, now, .random(in: 2.5...4)) }),
+            (8, "code", { self.startCode(now) }),
+            (5 * lively, "dance", { self.startDance(now) }),
+            (8 * (0.7 + 0.5 * fond), "chat", { self.chatter(now) }),
+            (5 * (0.4 + fond), "visit", { self.visitCursor(now, run: false) }),
+            (4, "think", { self.startThink(now) }),
+            ((night ? 22 : 2.5) * tired, "sleep", { self.startSleep(now, long: false) }),
+            (3 * lively, "hop", { self.start(.idle, now, 1.2); self.hop(1) }),
+            (quiet ? 0 : yawnWeight(now) * tired, "yawn", { self.yawn(now) }),
+        ]
+        let staying: Set<String> = reduceMotion ? ["walk", "visit", "hop", "dance"] : held ? ["walk", "visit"] : []
+        if !pick(options.filter { !staying.contains($0.id) }) { start(.idle, now, 2) }
+    }
+
+    private typealias Choice = (w: Double, id: String, run: () -> Void)
+
+    /// One of `options` by weight; what he did in his last three choices is a third as likely, so he does
+    /// not repeat himself. Resting and walking about are not repeats.
+    private func pick(_ options: [Choice]) -> Bool {
+        let w = options.map { o in o.w * (o.id != "idle" && o.id != "walk" && recentChoices.contains(o.id) ? 0.3 : 1) }
+        let total = w.reduce(0, +)
+        guard total > 0 else { return false }
+        var r = Double.random(in: 0..<total)
+        for (o, wi) in zip(options, w) {
+            guard r < wi else { r -= wi; continue }
+            recentChoices = Array((recentChoices + [o.id]).suffix(3))
+            o.run()
+            return true
+        }
+        return false
+    }
+
+    /// His eyes go to (`x`, `y`) for a moment, if he is only resting (see `glance`); not too often. Quiet mode
+    /// does not stop it: only his eyes move.
+    private func glanceAt(_ x: CGFloat, _ y: CGFloat, _ now: Double) {
+        guard act == .idle || act == .look, feeling == nil, hoverStart == nil, now - lastGlance > 4 else { return }
+        lastGlance = now
+        glance = (x, y, now + 0.9)
+    }
+
+    private func walkRandom(_ now: Double) {
+        let vf = screen(for: pos).visible
+        var dest = pos
+        for _ in 0..<10 {
+            dest = CGPoint(x: .random(in: vf.minX...vf.maxX), y: .random(in: vf.minY...vf.maxY))
+            let d = hypot(dest.x - pos.x, dest.y - pos.y)
+            if d > 120 && d < 650 { break }
+        }
+        start(.walk, now, 40)
+        target = clamp(dest, vf)
+        running = Double.random(in: 0...1) < 0.12
+    }
+
+    private func cursorSpot() -> CGPoint {
+        clamp(CGPoint(x: mouse.x, y: mouse.y - 11 * unit), screen(for: mouse).visible)
+    }
+
+    private func visitCursor(_ now: Double, run: Bool) {
+        dodge = nil                 // his new spot will be wherever he meets the pointer
+        hide = nil
+        slide = nil
+        start(.walk, now, 15)
+        followCursor = true
+        greetOnArrive = true
+        running = run
+        target = cursorSpot()
+    }
+
+    private func startThink(_ now: Double) {
+        start(.think, now, .random(in: 2.5...4))
+        sayAmbient(txt.think.randomElement()!, 2.5)
+    }
+
+    private func startCode(_ now: Double) {
+        start(.code, now, .random(in: 7...14), waits: false)
+        sayAmbient(txt.codeLines.randomElement()!, 3)
+    }
+
+    private func startDance(_ now: Double) {
+        start(.dance, now, .random(in: 4.5...7.5))
+        if Bool.random() { sayAmbient(txt.danceLines.randomElement()!, 2.5) }
+    }
+
+    private func startSleep(_ now: Double, long: Bool, auto: Bool = false) {
+        start(.sleep, now, long ? 3600 : .random(in: 20...50))
+        wakeOnAnyInput = auto
+        lastEmit = now
+        sayAmbient(txt.sleep.randomElement()!, 2)
+    }
+
+    /// A stretch, then on with his day (his morning coffee, if it is due, at the next quiet moment). Your
+    /// return after a long absence is welcomed elsewhere (see `cameBack`).
+    private func wakeUp(_ now: Double) {
+        start(.stretch, now, 1.4)
+        sayAmbient(txt.wake.randomElement()!, 2.5)
+        hop(0.5)
+    }
+
+    /// Away this long (wall clock), you are welcomed back when you touch the Mac again.
+    private static let welcomeAfter: TimeInterval = 600
+
+    /// Every tick: are you at the Mac (see `Presence`)? Back after `welcomeAfter`, you are welcomed.
+    private func trackPresence(_ now: Double) {
+        // A card opened over a full-screen video is not your return: the news waits for the end of it.
+        let absent = unseen || videoCard
+        let idle = absent ? .infinity : userIdle(now)       // (the counters need no reading while unseen)
+        // Hidden: only the time you are there to see it counts.
+        if hiding, idle < Self.awayAfter { hideSeen += min(0.5, max(0, now - lastPresenceTick)) }
+        lastPresenceTick = now
+        if let away = presence.update(idle: idle, unseen: absent), away >= Self.welcomeAfter || partyOwed { cameBack(away, now) }
+    }
+
+    /// You are back after `away` seconds, the screen on show. A party was due meanwhile (a long job, the last of your
+    /// sessions done): here it is, with the news, unless Claude waits for you now. Otherwise only after
+    /// `welcomeAfter`: whatever he is doing, he tells you what Claude did meanwhile ("While you were away: Y is
+    /// waiting for you, X finished"). Asleep, he wakes with heart eyes first; asleep behind his edge, he peeks out
+    /// with them. His coffee waits for his next quiet moment (see `coffeeDue`). Hidden, his count of the time you
+    /// left him there starts again.
+    private func cameBack(_ away: TimeInterval, _ now: Double) {
+        let celebrate = partyOwed && claudeMode != .waiting && act != .dragged && !movingAside
+        partyOwed = false
+        guard away >= Self.welcomeAfter || celebrate else { return }
+        lastExcite = now
+        if away >= Self.welcomeAfter {
+            moodHit("ton retour après \(Int(away / 60)) min", affection: 0.03)
+            hideSeen = 0
+        }
+        let note = claudeAwayNote?(away)
+        var did: String
+        // Long enough to read it all: a few names take four lines.
+        let noteTime = note.map(SpeechPill.readingTime) ?? 2.6
+        if hiding, hideNap {
+            hideNap = false
+            hideWelcomeUntil = now + 2.6        // out for a look, heart eyes, then back in (see `.peek`)
+            peekNext = hideWelcomeUntil
+            peekCheer = false
+            say(note ?? txt.welcome.randomElement()!, noteTime)
+            did = "caché, réveillé : coup d'œil, yeux en cœur"
+        } else if celebrate {
+            party(now)
+            say(note ?? txt.welcome.randomElement()!, noteTime)
+            did = "la fête, gardée pour ton retour"
+        } else if act == .sleep {
+            feel(.hearts, .wave, now, 2.6)
+            say(note ?? txt.welcome.randomElement()!, noteTime)
+            hop(0.7)
+            did = "réveillé, yeux en cœur"
+        } else if let note, act != .dragged {
+            say(note, noteTime)
+            did = "éveillé (\(act)) : la phrase seule"
+        } else {
+            did = "éveillé (\(act)) : rien à dire"
+        }
+        if let note { did += " : « \(note) »" }
+        lastReturn = (Date(), away, did)
+    }
+
+    /// A long job done, or the last of your sessions: the party, confetti and all. With Reduce motion, a wave.
+    private func party(_ now: Double) {
+        guard !reduceMotion else { wave(now, nil); return }
+        feel(.party, .dance, now, 2.6)
+        hop(0.8)
+        emitHeart()
+    }
+
+    /// Small talk nobody asked for: only when Bip roams (the calm mode stays silent).
+    private func sayAmbient(_ text: String, _ duration: Double) {
+        if wander { say(text, duration) }
+    }
+
+    private func wave(_ now: Double, _ text: String?) {
+        start(.wave, now, 2.2)
+        if let t = text { say(t, 3) }
+        hop(0.6, prep: true)
+    }
+
+    private func chatter(_ now: Double) {
+        let text = Double.random(in: 0...1) < 0.2 ? txt.time(Date()) : txt.chatter.randomElement()!
+        if Bool.random() { wave(now, text) } else { start(.idle, now, 3.5); say(text, 3.5) }
+    }
+
+    private func arrive(_ now: Double) {
+        let greet = greetOnArrive, aside = dodgeWalk
+        followCursor = false
+        followCorner = false
+        greetOnArrive = false
+        dodgeWalk = false
+        if !wander && !aside {                      // a spot he only moved to while his own is covered stays temporary
+            setHome(pos)
+            requestCheck("arrivé dans son coin", after: 0.6)
+        }
+        target = nil
+        if greet {
+            wave(now, txt.greet.randomElement()!)
+        } else if aside && hide != nil {
+            startHide(now)
+        } else {
+            nextActivity(now)
+        }
+    }
+
+    /// How long he squashes down before a wanted jump (`prep`). A start (the "oops") has none.
+    private static let prepTime = 0.07
+
+    private func hop(_ strength: CGFloat, prep: Bool = false) {
+        guard jumpH < 0.5 && !isDragging && !reduceMotion else { return }
+        if prep {
+            hopPrep = (max(strength, hopPrep?.strength ?? 0), hopPrep?.at ?? CACurrentMediaTime() + Self.prepTime)
+        } else {
+            hopPrep = nil
+            jumpV = 26 * unit * strength
+        }
+    }
+
+    private func say(_ text: String, _ duration: Double) {
+        guard bubblesEnabled else { return }
+        let now = CACurrentMediaTime()
+        bubble = (text, now, now + duration)
+    }
+
+    private func updateBrain(_ now: Double, _ dt: CGFloat) {
+        trackPresence(now)
+        if now - lastClockCheck > 1 {
+            lastClockCheck = now
+            sampleTyping(now)
+            if now - lastMinute >= 60 { lastMinute = now; everyMinute(now) }
+            let c = Calendar.current.dateComponents([.hour, .minute], from: Date())
+            if let h = c.hour, let mi = c.minute, mi == 0, h != lastHour {
+                lastHour = h
+                if wander && act != .sleep && act != .dragged { wave(now, txt.hour(h).randomElement()!) }
+            }
+        }
+        // The feeling has ended: Claude's work begins, if Claude still needs it.
+        if let p = pending, now >= p.at {
+            pending = nil
+            let testing = (testWork?.until ?? 0) > now
+            let still = p.act == .code ? claudeMode == .working || testing
+                : (claudeMode == .waiting && !alertAcknowledged) || now < testWaitUntil
+            if still { start(p.act, now, p.duration, waits: false) }
+        }
+
+        switch act {
+        case .walk:
+            // Roaming, he stops where he is as soon as a card shows buttons or the pointer is on a bubble. Called,
+            // he comes all the same.
+            if wander, !called, cardHold(alert: false) != nil { start(.idle, now, 2); return }
+            if followCursor { target = cursorSpot() }
+            if followCorner { target = cornerPoint(near: mouse) }
+            guard let t = target else { nextActivity(now); return }
+            if reduceMotion { pos = t; arrive(now); return }
+            let dx = t.x - pos.x, dy = t.y - pos.y
+            let d = hypot(dx, dy)
+            // Off at once (full speed in about 0.1 s), then braking over the last stretch: he slows into his
+            // spot instead of stopping dead. A dash aside still takes 0.4 s at most.
+            let top = dodgeWalk ? max(26 * unit, dodgeSpeed) : (running ? 26 : 11) * unit
+            let brake = max(2 * unit, top * 0.09)
+            walkSpeed += (top * min(1, max(0.3, d / brake)) - walkSpeed) * min(1, dt * 20)
+            walkTop = top
+            let step = walkSpeed * dt
+            if d <= max(1.5, step) {
+                pos = t
+                arrive(now)
+            } else {
+                pos.x += dx / d * step
+                pos.y += dy / d * step
+                walkDir = CGPoint(x: dx / d, y: dy / d)
+                if abs(dx) > 0.5 { facing = dx > 0 ? 1 : -1 }
+                if now > actEnd { arrive(now) }
+            }
+
+        case .sleep:
+            let idle = userIdle(now)
+            dozing = idle >= Self.unwatchedAfter
+            // A few z to fall asleep, then only now and then: a whole night of floating z would keep the screen busy.
+            // None while he dozes (nobody to see them), nor over a full screen app.
+            if !dozing, now - lastEmit > (now - actStart < 15 ? 1.3 : 8) { lastEmit = now; emitZ() }
+            // Nobody to wake up for (you are away, or the screen is locked or dark): the nap goes on, quietly,
+            // until you are back (see `cameBack`). Nothing that happens on the lock screen wakes him.
+            if now > actEnd, unseen || idle >= Self.awayAfter { wakeOnAnyInput = true; actEnd = now + 3600 }
+            let near = !unseen && hypot(mouse.x - pos.x, mouse.y - (pos.y + 4 * unit)) < 140
+            // Any input since he last looked, so that a single key wakes him. From 15 ticks a second up, 0.3 s
+            // covers it (macOS's counters are read at most every 0.2 s: `userIdle`); dozing, at 4, the last tick
+            // may be 0.25 s ago or more.
+            let touched = idle < (tickHz < 10 ? max(0.3, tickGap + 0.25) : 0.3)
+            let woken = now - actStart > 2.5 && !unseen && ((near && now - lastMouseMove < 0.25) || (wakeOnAnyInput && touched))
+            if woken || now > actEnd { wakeUp(now) }
+
+        case .dance:
+            if feeling == .party, actStart != lastParty { lastParty = actStart; moodHit("la fête", energy: 0.04, affection: 0.02) }
+            let k = Int((now - actStart) / 0.42)
+            if k != beatIndex {
+                beatIndex = k
+                if jumpH <= 0, !reduceMotion { jumpV = 13 * unit }
+                if k % 2 == 0 && feeling != .party { emitNote() }
+            }
+            if now > actEnd { nextActivity(now) }
+
+        case .code:
+            // Bits of code fly from the keyboard only while he types (not while he reads, waits or searches).
+            let typing = typingNow && (work == .edit || work == .other)
+            if style == .pixel && typing && now - lastEmit > 0.24 { lastEmit = now; emitCode() }
+            if claudeMode == .waiting && !alertAcknowledged { start(.alert, now, .infinity); return }
+            if claudeMode == .working {
+                actEnd = max(actEnd, now + 60)
+            } else if now > actEnd {
+                nextActivity(now)
+            }
+
+        case .dragged:
+            break
+
+        case .oops:
+            // Startled, a look at what he covered, a little bow: then off to the spot found for him.
+            if now > actEnd { nextActivity(now) }
+
+        case .peek:
+            // Out of sight behind the edge: a peek now and then; out he stays while Claude needs you.
+            guard let h = hide else { nextActivity(now); return }
+            let needed = claudeMode == .waiting && !alertAcknowledged
+            let welcome = now < hideWelcomeUntil
+            // You away (nothing touched for 2 min 30, or the screen unseen) and Claude resting: he naps right
+            // where he is, as he would in his corner; your return wakes him (see `cameBack`).
+            let away = unseen || userIdle(now) > 150
+            if hideNap, needed || (!napAsked && (claudeMode != .idle || !away)) {
+                hideNap = false
+            } else if !hideNap, !needed, !welcome, !peekCheer, claudeMode == .idle, away {
+                hideNap = true
+            }
+            dozing = hideNap && userIdle(now) >= Self.unwatchedAfter
+            if h.fades {
+                peekOut = needed || welcome         // faded: no peeking, only clearer while Claude needs you
+            } else if slide == nil {
+                if needed || welcome {
+                    if !peekOut { peekOut = true; slideTo(hidePoint(h, peek: true), 0.2, now) }
+                } else if hideNap {
+                    if peekOut { peekOut = false; slideTo(hidePoint(h, peek: false), 0.28, now) }
+                } else if now >= peekNext, bubbleHovered {
+                    peekNext = now + 0.3        // his bubbles go with him: not from under your pointer
+                } else if now >= peekNext, !peekOut, !peekCheer, unseen || quietReason(now) != nil {
+                    // Quiet mode (see `quietReason`) or nobody to see him (screen locked or asleep): the next peek waits.
+                    peekNext = now + 2
+                } else if now >= peekNext {
+                    peekOut.toggle()
+                    slideTo(hidePoint(h, peek: peekOut), peekOut ? 0.2 : 0.28, now)
+                    if peekOut {
+                        peekNext = now + .random(in: Self.peekFor)
+                        nextLookChange = 0
+                    } else {
+                        peekCheer = false
+                        peekNext = now + .random(in: Self.peekEvery)
+                    }
+                }
+            }
+
+        case .alert:
+            // In place: he turns to the bubble and raises a hand towards it. The bubble says what it is.
+            let waiting = (claudeMode == .waiting && !alertAcknowledged) || now < testWaitUntil
+            if !waiting { nextActivity(now); return }
+            // A wait in steps: the hand up and waving the first seconds, then held still (nothing to draw); a
+            // little hop towards the card every 45–60 s while you are at the Mac, none while you are away.
+            let k = now - actStart
+            if k > Self.alertWave, now >= nudgeAt {
+                nudgeAt = now + .random(in: 45...60)
+                if userIdle(now) < Self.awayAfter {
+                    nudgeUntil = now + 0.7
+                    hop(0.35)
+                }
+            }
+            if style == .pixel && (k < Self.alertWave || now < nudgeUntil) && now - lastEmit > 1.4 { lastEmit = now; emitBang() }
+
+        case .idle, .look, .think:
+            if claudeMode == .idle && now - actStart > 1 && userIdle(now) > 150 && feeling == nil {
+                startSleep(now, long: true, auto: true); return
+            }
+            if now > actEnd {
+                if feeling == .sulk { wave(now, txt.forgive.randomElement()!); return }      // sulked enough
+                nextActivity(now)
+            }
+
+        case .wave, .stretch:
+            if now > actEnd { nextActivity(now) }
+        }
+
+        // Petting: hover the pointer over Bip (not while he sulks, nor while Claude waits for you: no hearts then).
+        if let hs = hoverStart, now - hs > 0.8, act != .sleep, act != .dragged, act != .alert, feeling != .sulk, now - lastHeart > 0.5 {
+            lastHeart = now
+            mood.nudge(energy: 0.001, affection: 0.004)       // about +0.1 for 12 s of petting
+            emitHeart()
+        }
+    }
+
+    // MARK: - Animation
+
+    /// Claude needs you: the hand waves this long, then is held still; after `alertWorry` he looks at you,
+    /// worried. No more hops once you have not touched the Mac for `awayAfter`.
+    private static let alertWave = 6.0, alertWorry = 180.0, awayAfter = 60.0
+
+    private func updateJump(_ now: Double, _ dt: CGFloat) {
+        if let h = hopPrep, now >= h.at {           // squashed long enough: off he goes
+            hopPrep = nil
+            if jumpH < 0.5 && !isDragging { jumpV = 26 * unit * h.strength }
+        }
+        guard jumpH > 0 || jumpV > 0 else { return }
+        jumpV -= 130 * unit * dt
+        jumpH = min(jumpH + jumpV * dt, 4.8 * unit)
+        jumpPeak = max(jumpPeak, jumpH)
+        if jumpH <= 0 {
+            jumpH = 0; jumpV = 0
+            if jumpPeak > 0.9 * unit { landedAt = now }     // a real jump: the pixel sprite squats as he lands
+            jumpPeak = 0
+        }
+    }
+
+    /// Thrown into his corner (the slide that starts fast and settles): he flies there in an arc, timed to come
+    /// down just as he arrives, and lands with a squash.
+    private func followThrow() {
+        if let s = slide, s.easeOut {
+            guard s.start != thrownAt else { return }
+            thrownAt = s.start
+            if !isDragging, !reduceMotion {
+                hopPrep = nil
+                jumpV = 65 * unit * CGFloat(s.duration)      // up and down again in `duration`: 130 u/s² of gravity
+            }
+        } else if thrownAt >= 0 {
+            thrownAt = -1
+            if !isDragging, !reduceMotion { landBlow = 1 }
+        }
+    }
+
+    private func updateParticles(_ dt: CGFloat) {
+        guard !particles.isEmpty else { return }
+        for i in particles.indices {
+            particles[i].age += dt
+            particles[i].x += particles[i].vx * dt
+            particles[i].y += particles[i].vy * dt
+        }
+        particles.removeAll { $0.age >= $0.life }
+    }
+
+    private func emitHeart() {
+        let u = unit
+        particles.append(Particle(kind: .heart, x: .random(in: -4 * u...4 * u), y: -8 * u - jumpH,
+                                  vx: .random(in: -12...12), vy: -50, life: 1.3))
+    }
+
+    private func emitZ() {
+        let u = unit
+        let big = Bool.random()
+        particles.append(Particle(kind: .z(big: big),
+                                  x: 5 * u, y: -8 * u, vx: 10, vy: -22, life: 2.4))
+    }
+
+    private func emitNote() {
+        let u = unit
+        particles.append(Particle(kind: .note(["♪", "♫"].randomElement()!),
+                                  x: .random(in: -6 * u...6 * u), y: -9 * u - jumpH,
+                                  vx: .random(in: -15...15), vy: -40, life: 1.5))
+    }
+
+    private func emitBang() {
+        let u = unit
+        particles.append(Particle(kind: .bang, x: .random(in: -2 * u...2 * u), y: -10 * u - jumpH,
+                                  vx: .random(in: -8...8), vy: -45, life: 1.0))
+    }
+
+    private func emitCode() {
+        let u = unit
+        let chars = ["{", "}", "<", ">", "/", ";", "0", "1", "=", "(", ")", "*"]
+        if style == .threeD {   // from the sides of the laptop, clear of the face
+            let side: CGFloat = Bool.random() ? 1 : -1
+            particles.append(Particle(kind: .code(chars.randomElement()!),
+                                      x: 2 * u + side * .random(in: 2.4 * u...3.8 * u), y: -2.4 * u,
+                                      vx: side * .random(in: 4...18), vy: -36, life: 1.2))
+            return
+        }
+        particles.append(Particle(kind: .code(chars.randomElement()!),
+                                  x: .random(in: -3 * u...3 * u), y: -4.5 * u,
+                                  vx: .random(in: -14...14), vy: -38, life: 1.2))
+    }
+
+    private func bubbleAlpha(_ now: Double) -> CGFloat {
+        guard let b = bubble else { return 0 }
+        return CGFloat(max(0, min(1, (now - b.start) / Self.speechFadeIn, (b.end - now) / Self.speechFadeOut)))
+    }
+    private static let speechFadeIn = 0.12, speechFadeOut = 0.3
+
+    /// His speech bubble is fading in, or out: from its start, and from a little before its fade out begins
+    /// (the next tick may be 1/15 s away), until it is gone. In between, its glass holds still: the loop needs
+    /// no more ticks for it.
+    private func speechFading(_ now: Double) -> Bool {
+        guard let b = bubble, bubblesEnabled else { return false }
+        return now - b.start < Self.speechFadeIn || b.end - now < Self.speechFadeOut + 0.1
+    }
+
+    private func updatePose(_ now: Double, _ dt: CGFloat) {
+        let u = unit
+        var p = Pose()
+        if act == .code { updateWork(now) }
+
+        // Where to look: at the pointer by default.
+        var tx: CGFloat = 0, ty: CGFloat = 0
+        let mdx = mouse.x - pos.x, mdy = mouse.y - (pos.y + jumpH + 7 * u)
+        if hypot(mdx, mdy) < 800 {
+            let k = 5 * u + 60
+            tx = max(-1, min(1, mdx / k))
+            ty = max(-1, min(1, -mdy / k))
+        }
+        switch act {
+        case .walk:
+            tx = walkDir.x
+            ty = -walkDir.y * 0.7
+        case .look:
+            // Calm looks around: mostly a small turn, now and then a longer look aside, each held a while.
+            if now > nextLookChange {
+                var t: CGFloat = Double.random(in: 0..<1) < 0.15 ? (Bool.random() ? 0.9 : -0.9) : [-0.5, -0.25, 0, 0.25, 0.5].randomElement()!
+                if abs(t - lookTarget) < 0.2 { t = t == 0 ? (Bool.random() ? 0.35 : -0.35) : -t }    // a real change
+                lookTarget = t
+                nextLookChange = now + .random(in: 1.4...3)
+            }
+            tx = lookTarget; ty = 0
+        case .think:
+            tx = 0.8; ty = -1
+        case .code:
+            switch work {
+            case .read:
+                // Line by line: four stops along a line, then back to the start of the next one (four lines).
+                // Jumps, not a drift: a few frames per stop, nothing in between.
+                if now > nextLookChange {
+                    readFix = (readFix + 1) % 16
+                    nextLookChange = now + (readFix % 4 == 0 ? 0.55 : .random(in: 0.34...0.5))
+                }
+                tx = -0.75 + 0.5 * CGFloat(readFix % 4); ty = 0.7 + 0.1 * CGFloat(readFix / 4)
+            case .run:
+                tx = 0.1; ty = 0.5                      // eyes on the screen from a little further, waiting
+            case .web:
+                if now > nextLookChange {               // head up, glancing over the page
+                    lookTarget = [-0.6, -0.1, 0.4, 0.7].randomElement()!
+                    nextLookChange = now + .random(in: 0.9...1.8)
+                }
+                tx = lookTarget; ty = -0.75
+            case .edit, .other:
+                tx = typingNow ? CGFloat(sin(now * 1.3)) * 0.35 : 0; ty = typingNow ? 1 : 0.6
+            }
+        case .alert:
+            // Three minutes on: he turns to you, worried.
+            if now - actStart > Self.alertWorry { tx = 0; ty = 0 } else { tx = bubbleSide * 0.85; ty = -0.3 }
+        case .sleep:
+            tx = 0; ty = 0
+        case .oops:
+            tx = 0; ty = now - actStart < 0.12 ? 0 : 1     // then down, at what he was standing on
+        default:
+            break
+        }
+        if let g = glance {                                     // a quick look at a bubble, at the screen
+            if now >= g.until { glance = nil } else if act == .idle || act == .look { tx = g.x; ty = g.y }
+        }
+        if act == .code, now < cheerUntil { tx = bubbleSide * 0.9; ty = roomBelow ? 0.3 : -0.3 }   // at its bubble
+        if feeling == .sulk { tx = sulkDir; ty = -0.3 }        // not looking at you
+        if feeling == .dizzy { tx = CGFloat(sin(now * 3)) * 0.6; ty = CGFloat(cos(now * 3)) * 0.4 }
+        // Hiding: turned towards the screen. Peeking out, he glances around, or at the pointer when it is near.
+        if hiding, let h = hide {
+            let near = hypot(mdx, mdy) < 320
+            if peekOut, !near, now > nextLookChange {
+                lookTarget = [-1, -0.5, 0.5, 1].randomElement()!
+                nextLookChange = now + .random(in: 0.6...1.2)
+            }
+            if h.dir.x != 0 {
+                tx = -h.dir.x * (near && peekOut ? max(0.5, abs(tx)) : peekOut ? 0.6 + 0.4 * abs(lookTarget) : 0.8)
+                ty = peekOut && !near ? lookTarget * 0.35 : near ? ty : 0
+            } else {
+                // Head down from the top, his left and his "up" are the screen's right and down: up he looks.
+                let flip: CGFloat = h.dir.y > 0 ? -1 : 1
+                tx = near ? tx * flip : peekOut ? lookTarget * 0.9 : 0
+                ty = near && h.dir.y < 0 ? min(ty, -0.4) : -0.8
+            }
+        }
+        let lookRate: CGFloat = act == .code && work == .read ? 30 : 10     // reading: quick jumps
+        lookX += (tx - lookX) * min(1, dt * lookRate)
+        lookY += (ty - lookY) * min(1, dt * lookRate)
+        p.lookX = (lookX * 4).rounded() / 4
+        p.lookY = (lookY * 4).rounded() / 4
+
+        if now > nextBlink {
+            blinkUntil = now + 0.13
+            nextBlink = now + .random(in: 2...5.5)
+        }
+
+        switch act {
+        case .idle, .look, .peek:
+            break
+        case .think:
+            p.rightArm = -1
+        case .walk:
+            let step = Int(now / (running ? 0.09 : 0.16)) % 2
+            p.legs = step + 1
+            p.leftArm = step == 0 ? -0.5 : 0
+            p.rightArm = step == 0 ? 0 : -0.5
+        case .sleep:
+            p.crouch = true
+            p.eyes = .closed
+            p.leftArm = 0.5; p.rightArm = 0.5
+        case .dance:
+            let k = Int((now - actStart) / 0.21) % 4
+            p.eyes = .happy; p.blush = true
+            p.leftArm = k < 2 ? -2 : 0.5
+            p.rightArm = k < 2 ? 0.5 : -2
+            p.legs = k % 2 + 1
+        case .code:
+            p.crouch = true; p.laptop = true
+            if now > typingPhaseEnd {
+                typingNow.toggle()
+                // A long piece of work, the pointer away from him: he reads the screen a little longer between two
+                // bursts (as many fewer frames, and nobody watches him that closely).
+                let pause: ClosedRange<Double> = now - actStart > Self.longWork && !pointerNear ? 1.2...3 : 0.5...1.4
+                typingPhaseEnd = now + .random(in: typingNow ? 1.4...3.2 : pause)
+            }
+            switch work {
+            case .read, .web:
+                p.leftArm = 0.2; p.rightArm = 0.2           // hands still on the keyboard: reading, searching
+            case .run:
+                p.leftArm = 0.8; p.rightArm = 0.8           // hands off, sat back: the command runs
+            case .edit, .other:
+                // Types in bursts, then stops a moment to read the screen, like a person.
+                if typingNow {
+                    let k = Int(now / 0.13) % 2
+                    p.leftArm = k == 0 ? 0 : 0.5
+                    p.rightArm = k == 0 ? 0.5 : 0
+                } else {
+                    p.leftArm = 0.2; p.rightArm = 0.2
+                }
+            }
+            if now < cheerUntil {                           // another session just finished: glad, hands off
+                p.eyes = .happy; p.blush = true
+                p.leftArm = 0.5; p.rightArm = 0.5
+            }
+        case .wave:
+            p.eyes = .happy; p.blush = true
+            p.rightArm = Int(now / 0.17) % 2 == 0 ? -2 : -1
+        case .dragged:
+            p.legs = 3; p.eyes = .wide
+            p.leftArm = -2; p.rightArm = -2
+        case .stretch:
+            p.eyes = .closed
+            p.leftArm = -2.5; p.rightArm = -2.5
+        case .alert:
+            // Waving the first seconds (and with each little hop), then the hand held up, still; three minutes
+            // on, lowered halfway, and he looks at you.
+            let k = now - actStart
+            let waving = k < Self.alertWave || now < nudgeUntil
+            let up: CGFloat = k > Self.alertWorry ? -1 : waving && Int(now / 0.32) % 2 == 1 ? -1.6 : -2.2
+            p.eyes = waving ? .wide : .open
+            if bubbleSide < 0 { p.leftArm = up } else { p.rightArm = up }
+        case .oops:
+            if now - actStart < 0.22 {
+                p.eyes = .wide                                  // startled, hands up
+                p.leftArm = -2; p.rightArm = -2
+            } else {
+                p.eyes = .happy; p.blush = true                 // sheepish, during the bow
+                p.leftArm = 0.4; p.rightArm = 0.4
+            }
+        }
+        // Feelings (the sprite shows these too, without the 3D extras).
+        switch feeling {
+        case .party?:
+            let k = Int((now - actStart) / 0.21) % 2
+            p.eyes = .happy; p.blush = true
+            p.leftArm = k == 0 ? -2.2 : -1.5
+            p.rightArm = k == 0 ? -1.5 : -2.2
+        case .dizzy?:
+            p.eyes = .closed
+            p.leftArm = CGFloat(sin(now * 4)) * 0.6 - 0.3
+            p.rightArm = CGFloat(-sin(now * 4)) * 0.6 - 0.3
+        case .yawn?:
+            p.eyes = .closed
+            p.leftArm = -1.2
+        case .coffee?:
+            p.eyes = (now - actStart).truncatingRemainder(dividingBy: 2.6) < 0.9 ? .closed : .sleepy     // little sips
+            p.rightArm = -0.6
+        case .sulk?:
+            p.blush = true
+            p.leftArm = 0.3; p.rightArm = 0.3
+        case .hearts?:
+            p.eyes = .happy; p.blush = true
+        case nil:
+            break
+        }
+        // Pixel style, running along with a desktop swipe: legs and arms in step at the pace of the fingers
+        // (standing ready while they rest), eyes on the desktop coming in, the laptop put away as in 3D.
+        if style == .pixel, let r = deskRun, r.k > 0.3 {
+            pixRunPhase += dt * r.rate
+            p.crouch = false; p.laptop = false
+            p.eyes = .open                                  // even out of his sleep: he looks where he runs
+            if r.rate > 0.3 {
+                let step = Int(pixRunPhase * 2) % 2
+                p.legs = step + 1
+                p.leftArm = step == 0 ? -0.5 : 0.3
+                p.rightArm = step == 0 ? 0.3 : -0.5
+            } else {
+                p.legs = 0; p.leftArm = 0; p.rightArm = 0
+            }
+            p.lookX = r.dir; p.lookY = 0
+        } else {
+            pixRunPhase = 0
+        }
+        // Pixel style, three fingers up: his eyes go up with them, wide open at Mission Control, as in 3D.
+        if style == .pixel, lookUp > 0.02, act != .sleep, act != .dragged, !hiding {
+            p.lookX = (p.lookX * (1 - 0.6 * lookUp) * 4).rounded() / 4
+            p.lookY = ((p.lookY + (-1 - p.lookY) * lookUp) * 4).rounded() / 4
+            if lookUp > 0.5 { p.eyes = .wide }
+        }
+        // Hiding: he holds on to the edge with the hand that shows; hanging head down, his arms dangle.
+        if hiding, let h = hide {
+            if h.dir.x > 0 { p.leftArm = -1 } else if h.dir.x < 0 { p.rightArm = -1 }
+            if h.dir.y > 0 { p.leftArm = -1.6; p.rightArm = -1.6 }
+            if claudeMode == .waiting && !alertAcknowledged { p.eyes = .wide }
+            else if hideNap { p.eyes = .closed }
+            else if now < hideWelcomeUntil || (peekOut && peekCheer) { p.eyes = .happy; p.blush = true }
+        }
+
+        blinkOf = nil
+        if now < blinkUntil && (p.eyes == .open || p.eyes == .wide) { blinkOf = p.eyes; p.eyes = .closed }
+        // The pointer resting on him (not just passing by): happy eyes.
+        if let hs = hoverStart, now - hs > 0.4, act != .sleep, act != .dragged, act != .alert, feeling != .sulk, feeling != .dizzy {
+            p.eyes = .happy; p.blush = true
+        }
+        if jumpH > 0.4 * u && act != .dance && act != .wave && act != .dragged {
+            p.leftArm = min(p.leftArm, -1.5)
+            p.rightArm = min(p.rightArm, -1.5)
+        }
+        pose = p
+        pixelShown = style == .pixel ? pixelVersion(p, now) : nil
+    }
+
+    /// At his laptop for this long: longer pauses between his bursts of typing, the pointer away (`updatePose`).
+    private static let longWork = 180.0
+
+    /// At his laptop, what he does follows Claude's tool: reads (`read`), types (`edit`, anything else), sits
+    /// back while a command runs (`run`), looks up while searching the web (`web`). Each is kept at least 1 s,
+    /// so a quick run of tools does not make him flicker; the 3D glides from one to the next.
+    private func updateWork(_ now: Double) {
+        var want: ClaudeTool = claudeMode == .working ? claudeTool : .edit
+        if let t = testWork, now < t.until {
+            want = t.tool ?? [.read, .edit, .run, .web][Int((now - t.start) / 3) % 4]
+        }
+        if want == .other { want = .edit }
+        guard want != work, now - workSince > 1 else { return }
+        work = want
+        workSince = now
+        nextLookChange = 0
+    }
+
+    /// The pixel sprite has no in-betweens of its own: an arm going right up or down (a stretch, a wave, the
+    /// dance) passes through the half-raised pose for 0.1 s; he bows as in 3D (body down a row), and squats
+    /// before a wanted jump and as he lands. At his laptop, each of Claude's tools has its own outline (see
+    /// `Pose.pixelWork`): the 3D shows them by leaning, which the grid cannot.
+    private func pixelVersion(_ pose: Pose, _ now: Double) -> Pose {
+        var p = pose
+        if act == .code && p.laptop && now >= cheerUntil { p.pixelWork(work) }     // (not while running with a swipe)
+        var arms = [p.leftArm, p.rightArm]
+        // Dizzy, his arms swing without a stop: by quarters of a grid step, a few images drawn once, where each tick
+        // drew a new one (and they pushed every other pose out of `poseCache`).
+        if feeling == .dizzy { arms = arms.map { ($0 * 4).rounded() / 4 } }
+        for i in 0..<2 {
+            if now >= pixArmUntil[i] {
+                if abs(arms[i] - pixArm[i]) > 1.6 {
+                    pixArm[i] = ((arms[i] + pixArm[i]) / 2).rounded()
+                    pixArmUntil[i] = now + 0.1
+                } else {
+                    pixArm[i] = arms[i]
+                }
+            }
+            arms[i] = pixArm[i]
+        }
+        p.leftArm = arms[0]
+        p.rightArm = arms[1]
+        let bowing = act == .oops && (0.26...0.54).contains(now - actStart)
+        let squat = hopPrep != nil || (now - landedAt < 0.09 && act != .dance)
+        if bowing || squat { p.crouch = true }
+        return p
+    }
+
+    // MARK: - Drawing
+
+    private func spriteImage(_ p: Pose) -> CGImage? {
+        if let img = poseCache.image(p) { return img }
+        let u = unit
+        // One extra unit on top for raised hands.
+        guard let img = Raster.image(size: CGSize(width: 14 * u, height: 10 * u), scale: scale, { _ in
+            Sprite.draw(p, at: CGPoint(x: 0, y: u), unit: u)
+        }) else { return nil }
+        poseCache.keep(img, for: p)
+        return img
+    }
+
+    private func particleImage(_ k: Particle.Kind) -> (CGImage, CGSize)? {
+        if let c = particleCache[k] { return c }
+        let u = unit
+        let made: (CGImage, CGSize)?
+        switch k {
+        case .heart: made = Sprite.heartImage(pixel: max(2, (u * 0.35).rounded()), scale: scale)
+        case .bang: made = Sprite.glyphImage("!", size: 12 + 0.9 * u, color: Palette.heart, scale: scale)
+        case .z(let big): made = Sprite.glyphImage(big ? "Z" : "z", size: 9 + u * (big ? 0.8 : 0.6), color: Palette.ink, scale: scale)
+        case .note(let s): made = Sprite.glyphImage(s, size: 10 + 0.6 * u, color: Palette.note, scale: scale)
+        case .code(let s): made = Sprite.glyphImage(s, size: 8 + 0.5 * u, color: Palette.code, scale: scale)
+        }
+        if let m = made { particleCache[k] = m }
+        return made
+    }
+
+    /// Layer coordinates are y-up: feet sit at `feetPad` above the window bottom.
+    /// The pixel sprite only needs a few gaze steps; a continuous gaze would redraw (and cache) a new image every tick.
+    private var pixelPose: Pose {
+        var p = pixelShown ?? pose
+        p.lookX = (p.lookX * 4).rounded() / 4
+        p.lookY = (p.lookY * 4).rounded() / 4
+        return p
+    }
+
+    private func updateLayers(_ now: Double) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let u = unit
+        let cx = (view.bounds.width / 2).rounded()
+        let fp = feetPad + areaY
+        let lift = jumpH.rounded()
+
+        if style == .pixel {
+            let k = max(0.4, 1 - lift / (7 * u))
+            let sw = (11 * u * k).rounded(), sh = max(2, (1.1 * u * k).rounded())
+            view.shadowLayer.frame = CGRect(x: cx - sw / 2, y: fp - sh / 2, width: sw, height: sh)
+            view.shadowLayer.cornerRadius = sh / 2
+            view.shadowLayer.backgroundColor = CGColor(gray: 0, alpha: 0.18 * k)
+            let pp = pixelPose
+            if pp != shownPose {
+                view.spriteLayer.contents = spriteImage(pp)
+                shownPose = pp
+            }
+            view.spriteLayer.frame = CGRect(x: cx - 7 * u, y: fp + lift, width: 14 * u, height: 10 * u)
+        }
+        if let t = view.debugTag {
+            let o = CGPoint(x: (cx - t.bounds.width / 2).rounded(), y: (fp - t.bounds.height + 4).rounded())
+            if t.frame.origin != o { t.frame.origin = o }
+        }
+
+        while particleLayers.count < particles.count {
+            let l = CALayer()
+            l.contentsScale = scale
+            view.layer?.insertSublayer(l, below: view.bubbleLayer)
+            particleLayers.append(l)
+        }
+        particlesShown = !particles.isEmpty
+        for (i, l) in particleLayers.enumerated() {
+            guard i < particles.count, let img = particleImage(particles[i].kind) else {
+                if !l.isHidden { l.isHidden = true }
+                continue
+            }
+            let p = particles[i]
+            l.isHidden = false
+            l.contents = img.0
+            l.bounds = CGRect(origin: .zero, size: img.1)
+            l.position = CGPoint(x: (cx + p.x).rounded(), y: (fp - p.y).rounded())
+            l.opacity = Float(max(0, min(1, (p.life - p.age) / 0.4, p.age / 0.1)))
+        }
+
+        if let b = bubble, bubblesEnabled {
+            if b.text != shownBubble {
+                speech.setText(b.text)
+                shownBubble = b.text
+            }
+            let f = speechSpot ?? headSpeech(SpeechPill.size(b.text), lift: act == .dance ? 0 : lift)     // (a dance: still)
+            if speech.frame != f { speech.frame = f }
+            // Beside him instead, it starts lower than his head's top: then nothing is cut.
+            bip3D?.ceiling = hanging ? .infinity : f.minY - areaY - 2
+            let a = bubbleAlpha(now)
+            if abs(speech.alphaValue - a) > 0.01 { speech.alphaValue = a }
+            if speech.isHidden { speech.isHidden = false }
+        } else {
+            if !speech.isHidden { speech.isHidden = true }
+            bip3D?.ceiling = .infinity
+            shownBubble = nil
+        }
+    }
+
+    /// Where his words go by default: above his head, nudged away from the session bubbles (below it when he hangs
+    /// head down). Kept on his screen, even when he stands at the edge or peeks from past it: too high, beside him.
+    private func headSpeech(_ size: NSSize, lift: CGFloat) -> NSRect {
+        let u = unit, cx = (view.bounds.width / 2).rounded(), fp = feetPad + areaY
+        let sitting = (style == .threeD ? 8.4 : 8) * u      // the 3D's head is a little higher than the sprite's
+        var y = hanging ? fp - 6 - size.height : fp + lift + (pose.crouch ? sitting : 9.4 * u) + 6
+        var x = cx - size.width / 2 - bubbleSide * min(40, size.width / 3)
+        let vf = screen(for: anchor).visible, ox = window.frame.minX, top = vf.maxY - window.frame.minY - 4
+        if y + size.height > top {
+            y = top - size.height
+            // Past what the 3D draws on that side: nothing moves under the glass there either.
+            x = cx + bubbleSide * max(7 * u + 8, (bip3D?.reach(bubbleSide) ?? 0) + 4) - (bubbleSide < 0 ? size.width : 0)
+        }
+        x = max(vf.minX - ox + 6, min(x, vf.maxX - ox - 6 - size.width))
+        return NSRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+    }
+
+    /// His words never come over his session bubbles, which would hide them. In the way: above his head all the
+    /// same, in lines short enough to fit between the column and the edge of the screen; too long for that, past
+    /// the column's end. Worked out again only when he says something else, or when the column or he has moved.
+    private func placeSpeech() {
+        guard let b = bubble, bubblesEnabled else { speechSpot = nil; speechFor = nil; return }
+        let rows = stack.rows, size = SpeechPill.size(b.text), usual = headSpeech(size, lift: 0)
+        if let f = speechFor, f.text == b.text, f.rows == rows, f.head == usual.origin { return }
+        speechFor = (b.text, rows, usual.origin)
+        speechSpot = nil
+        func clear(_ f: NSRect) -> Bool { !rows.contains { $0.insetBy(dx: -4, dy: -4).intersects(f) } }
+        guard !clear(usual) else { return }
+        let vf = screen(for: anchor).visible.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY).insetBy(dx: 6, dy: 4)
+        // Between the column and the edge of the screen behind him.
+        let inner = bubbleSide < 0 ? (rows.map(\.maxX).max() ?? 0) + 8 : vf.minX
+        let outer = bubbleSide < 0 ? vf.maxX : (rows.map(\.minX).min() ?? 0) - 8
+        if let s = SpeechPill.narrow(b.text, outer - inner) {
+            var f = headSpeech(s, lift: 0)
+            f.origin.x = max(inner, min(f.minX, outer - s.width)).rounded()
+            // Not over him either: in a top corner there is no room above his head.
+            let cx = (view.bounds.width / 2).rounded()
+            let body = NSRect(x: cx - 5 * unit, y: feetPad + areaY, width: 10 * unit, height: 8 * unit)
+            if clear(f), !body.intersects(f), vf.contains(f) { speechSpot = f; return }
+        }
+        let y = stack.downward ? stack.anchor.y - stack.reach - 8 - size.height : stack.anchor.y + stack.reach + 8
+        let x = bubbleSide < 0 ? stack.anchor.x - size.width : stack.anchor.x
+        let end = NSRect(x: max(vf.minX, min(x, vf.maxX - size.width)).rounded(), y: y.rounded(), width: size.width, height: size.height)
+        if clear(end), vf.contains(end) { speechSpot = end }
+    }
+
+    /// Dev helper (`Bip --snapshot out.png`): renders the live layer tree off-screen.
+    func debugSnapshot(to path: String) {
+        relayout()
+        var p = Pose()
+        p.eyes = .happy; p.blush = true; p.rightArm = -2
+        pose = p
+        pixelShown = nil
+        jumpH = 2 * unit
+        bubble = ("Coucou ! Moi c'est Bip.", CACurrentMediaTime() - 1, CACurrentMediaTime() + 10)
+        emitHeart(); emitNote(); emitZ()
+        particles = particles.map { var q = $0; q.age = 0.5; return q }
+        updateLayers(CACurrentMediaTime())
+        let size = view.bounds.size
+        Render.png(size: size, scale: 2, to: path) { r in
+            NSColor(white: 0.85, alpha: 1).setFill()
+            r.fill()
+            guard let cg = NSGraphicsContext.current?.cgContext, let root = self.view.layer else { return }
+            cg.saveGState()
+            cg.translateBy(x: 0, y: size.height)
+            cg.scaleBy(x: 1, y: -1)
+            root.render(in: cg)
+            cg.restoreGState()
+        }
+    }
+
+    // MARK: - Mouse
+
+    func mouseDown(_ e: NSEvent) {
+        mouseIsDown = true
+        isDragging = false
+        let m = NSEvent.mouseLocation
+        dragStart = m
+        dragOffset = CGPoint(x: pos.x - m.x, y: pos.y - m.y)
+        shake = 0
+        shakeDir = .zero
+        dizzyFromDrag = false
+        dragVel = .zero
+        lastDrag = (CACurrentMediaTime(), m)
+    }
+
+    func mouseDragged(_ e: NSEvent) {
+        let m = NSEvent.mouseLocation
+        if !isDragging, hypot(m.x - dragStart.x, m.y - dragStart.y) > 4 {
+            isDragging = true
+            slide = nil
+            jumpH = 0; jumpV = 0
+            start(.dragged, CACurrentMediaTime(), .infinity)
+            say(txt.grabbed.randomElement()!, 2)
+        }
+        if isDragging {
+            // Shaken: quick turns back and forth, in either direction.
+            let now = CACurrentMediaTime()
+            shake *= CGFloat(exp(-(now - lastDrag.at) * 1.3))
+            let d = CGPoint(x: m.x - lastDrag.p.x, y: m.y - lastDrag.p.y)
+            let span = CGFloat(now - lastDrag.at)
+            if span > 0.001 {
+                let k = min(1, span / 0.05)         // about the last 50 ms of the drag
+                dragVel = CGPoint(x: dragVel.x + (d.x / span - dragVel.x) * k, y: dragVel.y + (d.y / span - dragVel.y) * k)
+            }
+            lastDrag = (now, m)
+            if abs(d.x) > 6 {
+                let s: CGFloat = d.x > 0 ? 1 : -1
+                if s != shakeDir.x { if shakeDir.x != 0 { shake += 1 }; shakeDir.x = s }
+            }
+            if abs(d.y) > 6 {
+                let s: CGFloat = d.y > 0 ? 1 : -1
+                if s != shakeDir.y { if shakeDir.y != 0 { shake += 1 }; shakeDir.y = s }
+            }
+            if shake >= 4.5 && !dizzyFromDrag {
+                dizzyFromDrag = true
+                say(txt.dizzy.randomElement()!, 2.5)
+            }
+            pos = CGPoint(x: m.x + dragOffset.x, y: m.y + dragOffset.y)
+            placeWindow()
+        }
+    }
+
+    func mouseUp(_ e: NSEvent) {
+        mouseIsDown = false
+        let now = CACurrentMediaTime()
+        if isDragging {
+            isDragging = false
+            let m = NSEvent.mouseLocation, scr = screen(for: m)
+            if wander {
+                pos = clamp(pos, scr.visible)
+                setHome(pos)
+            } else {
+                // Locked to a corner: the one he was dropped nearest, or thrown towards (a flick), on the
+                // screen under the pointer. He flies there, fast then settling, as if pulled by a magnet.
+                let v = now - lastDrag.at < 0.08 ? dragVel : .zero
+                setHome(cornerPoint(near: CGPoint(x: pos.x + v.x * 0.2, y: pos.y + v.y * 0.2), on: scr))
+                let c = home ?? pos, d = hypot(c.x - pos.x, c.y - pos.y)
+                let flight = min(0.45, max(0.2, Double(d) / 1600))
+                if d > 1 { slideTo(c, flight, now, easeOut: true) }
+                requestCheck("posé dans son coin", after: flight + 0.6)
+            }
+            lastExcite = now
+            if dizzyFromDrag {
+                dizzyFromDrag = false
+                feel(.dizzy, .idle, now, 2.8)      // the world keeps turning a little
+                say(txt.dizzy.randomElement()!, 2.5)
+            } else {
+                start(.idle, now, 1.8)
+                hop(0.6)
+                say(txt.dropped.randomElement()!, 2.2)
+            }
+        } else if hiding {
+            comeOut(now)                    // a click on the bit that shows: out he pops
+        } else if e.clickCount >= 2 {
+            startDance(now)
+        } else if act == .alert {
+            // Clicking Bip while Claude needs you opens the right window.
+            alertAcknowledged = true
+            start(.idle, now, 2)
+            say(txt.openingClaude, 2)
+            onAlertClick?()
+        } else {
+            lastExcite = now
+            emitHeart(); emitHeart()
+            if act == .sleep {
+                wakeUp(now)
+            } else {
+                wave(now, txt.click.randomElement()!)
+                hop(1, prep: true)                  // squashed a moment first, then up
+            }
+        }
+    }
+
+    // MARK: - Claude Code reactions (called by ClaudeLink)
+
+    private func claudeModeChanged() {
+        let now = CACurrentMediaTime()
+        if claudeMode != .waiting { alertAcknowledged = false }
+        if act == .dragged { return }
+        switch claudeMode {
+        case .waiting:
+            if !alertAcknowledged && act != .alert && !movingAside { start(.alert, now, .infinity) }
+        case .working:
+            // Woken by Claude: a stretch first, then to work (`nextActivity` sends him coding once it's over).
+            if act == .sleep { start(.stretch, now, 1.2) }
+            else if act == .alert || act == .idle || act == .look || act == .think { start(.code, now, 3600) }
+        case .idle:
+            if act == .alert || act == .code { nextActivity(now) }
+        }
+    }
+
+    func claudeStarted(project: String) {
+        let now = CACurrentMediaTime()
+        lastExcite = now
+        if napAsked { hideNap = false }
+        // Asleep: he stretches, then codes. Another session still waiting wins; on his way aside, he codes once there.
+        if act == .sleep { start(.stretch, now, 1.2); return }
+        if act == .stretch || act == .dragged || act == .alert || movingAside { return }
+        start(.code, now, 3600)
+    }
+
+    /// Claude needs an answer: one sound, Bip turns to the session's card and raises a hand. No chasing.
+    /// `quiet`: you are in the session's own app right now (`ClaudeLink.watching`), its request before your
+    /// eyes: no sound, the rest as usual.
+    func claudeNeedsYou(urgent: Bool, quiet: Bool = false) {
+        guard urgent else { return }
+        let now = CACurrentMediaTime()
+        lastExcite = now
+        alertSound = !soundEnabled ? "coupé (son désactivé)" : video.playing && onTop ? "coupé (vidéo en plein écran)" : quiet ? "coupé (tu étais dans l'app de la session)"
+            : quietInFocus && Focus.on ? "coupé (Concentration)" : "joué"
+        if alertSound == "joué" { NSSound(named: "Glass")?.play() }
+        alertAcknowledged = false
+        if act != .dragged && act != .alert && !movingAside {      // moving aside: he raises his hand once there
+            start(.alert, now, .infinity)
+            hop(0.6)
+        }
+    }
+
+    /// A session finished, and Bip is glad in proportion (the bubble shows the summary): a smile for a quick
+    /// answer (under 30 s), a wave for a few minutes' work, the party, confetti and all, for a long job or when
+    /// it was the last of your sessions to finish (you are away: it waits for you, see `partyOwed`). Tasks left
+    /// running in the background: a smile, no party.
+    /// `others`: what the other sessions are doing. One still works (he codes for it): a second turned to the
+    /// bubble, glad, a little hop, then back to the laptop (`cheerUntil`); the party for a long job only.
+    /// One waits for you: his hand stays up for it.
+    func claudeFinished(others: ClaudeMode, worked: TimeInterval, background: Bool, allDone: Bool) {
+        let now = CACurrentMediaTime()
+        lastExcite = now
+        if hiding { peekWithSmile(now) }        // hidden: a smiling peek, brought forward
+        guard others != .waiting, act != .dragged, !movingAside else { return }
+        if !background, worked >= 5 * 60 || allDone, unseen || userIdle(now) >= Self.awayAfter {
+            partyOwed = true                    // nobody to see it: when you are back
+            return
+        }
+        if others == .working {
+            // Hidden, his smiling peek says it; asleep, nothing; away from his laptop, the bubble's glance.
+            guard !hiding, act != .sleep else { return }
+            if !background, worked >= 5 * 60 {
+                party(now)                      // then back to his laptop (`nextActivity`)
+            } else if act == .code {
+                cheerUntil = now + 1.2
+                hop(0.3)
+            }
+            return
+        }
+        if background || (worked < 30 && !allDone) {
+            start(.idle, now, 1.6)
+            hop(0.3)
+        } else if worked < 5 * 60 && !allDone {
+            wave(now, nil)
+        } else {
+            party(now)
+        }
+    }
+
+    /// For checking: `/test/emo-coeur`, `-fete`, `-vertige`, `-baille`, `-cafe`, `-boude`; and `-cafe-code`,
+    /// `-fete-code`, `-fete-retour`, `-lit`, `-tape`, `-lance`, `-web`, `-outils`, `-attente`, `-attente-3min`,
+    /// `-etire`, `-coucou`, `-fin-autre` (at the laptop, another session ends 3 s later: the short look at its bubble),
+    /// `-parle` (a word over his head for 12 s, at rest).
+    func testFeeling(_ name: String) {
+        let now = CACurrentMediaTime()
+        guard act != .dragged, !hiding else { return }
+        switch name {
+        case "coeur": feel(.hearts, .wave, now, 2.6); say(txt.welcome.randomElement()!, 2.6); hop(0.7)
+        case "fete": feel(.party, .dance, now, 2.6); hop(0.8)
+        case "vertige": feel(.dizzy, .idle, now, 2.8); say(txt.dizzy.randomElement()!, 2.5)
+        case "baille": yawn(now)
+        case "cafe": haveCoffee(now)
+        // Your return after 20 min away, as when you touch the Mac again (`absence.dernier_retour` in `/state`).
+        case "retour": cameBack(20 * 60, now)
+        // Back after a minute and a half, a long job done meanwhile: the party kept for you.
+        case "fete-retour": partyOwed = true; cameBack(90, now)
+        case "boude":
+            sulkDir = mouse.x > pos.x ? -1 : 1
+            feel(.sulk, .idle, now, 2.4)
+            say(txt.sulk.randomElement()!, 2.4)
+        // Lot animation.
+        // A prompt during a feeling: it goes on at most 1.5 s more, its extras fade, then he codes (10 s).
+        case "cafe-code": feel(.coffee, .idle, now, 7); testPrompt(after: 1)
+        case "fete-code": feel(.party, .dance, now, 2.6); hop(0.8); testPrompt(after: 0.6)
+        // At the laptop by Claude's tool, 12 s: reads, types, sits back (a command), looks up (the web); each in turn.
+        case "lit": testCode(.read)
+        case "tape": testCode(.edit)
+        case "lance": testCode(.run)
+        case "web": testCode(.web)
+        case "outils": testCode(nil)
+        case "fin-autre":
+            testCode(.edit)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                self?.claudeFinished(others: .working, worked: 90, background: false, allDone: false)
+            }
+        // Claude waiting 75 s: waves 6 s, then holds the hand still, a little hop at 45–60 s. `-3min`: as if
+        // three minutes had gone (he looks at you, worried), for 20 s.
+        case "attente", "attente-3min":
+            let late = name == "attente-3min"
+            testWaitUntil = now + (late ? 20 : 75)
+            start(.alert, now, .infinity, waits: false)
+            if late { actStart = now - Self.alertWorry - 1 } else { hop(0.6) }
+        case "etire": start(.stretch, now, 1.4)
+        case "coucou": wave(now, nil)
+        // At rest, a word over his head for 12 s: what his speech bubble's glass costs (`rendu.couche_3d` says
+        // whether the 3D is cut under it).
+        case "parle": start(.idle, now, 12); say(txt.hello.randomElement()!, 12)
+        default: break
+        }
+    }
+
+    private func testPrompt(after delay: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.act != .dragged else { return }
+            let now = CACurrentMediaTime()
+            self.testWork = (.edit, now, now + 11.5)
+            self.start(.code, now, 10)
+        }
+    }
+
+    private func testCode(_ tool: ClaudeTool?) {
+        let now = CACurrentMediaTime()
+        testWork = (tool, now, now + 12)
+        start(.code, now, 12, waits: false)
+    }
+
+    func rightMouseDown(_ e: NSEvent) { openMenu(e) }
+
+    /// His menu: under a right click on him, or under the pointer for a click on "+N" in the column.
+    private func openMenu(_ e: NSEvent? = nil) {
+        guard let menu = menuProvider?() else { return }
+        // His space is above every window, menus included: step out of it while his menu is open.
+        let fixed = fixedSpace?.contains(window) == true
+        if fixed { fixedSpace?.remove(window) }
+        if let e { NSMenu.popUpContextMenu(menu, with: e, for: view) } else { menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
+        if fixed { updateFixedSpace() }
+    }
+}

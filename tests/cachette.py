@@ -1,0 +1,55 @@
+"""Quand Bip gêne : il se cache, ses bulles restent collées à lui ; pendant une vidéo en plein écran, il disparaît."""
+from lib import *
+
+home(); bip = Bip(); X0, Y0, X1, Y1 = bip.settled(); info = lambda: bip('bot')
+for i in range(3): hook(i, 'UserPromptSubmit', prompt='a')
+until(lambda: len(bip('rows')['ordre']) == 3, 5); time.sleep(.5)
+
+def gaps(T):
+    """De combien chaque bulle a bougé par rapport à lui, en x et en y."""
+    g = {}
+    for f in T:
+        for k, b in f['b'].items(): g.setdefault(k, []).append((b[0] - f['x'], b[1] - f['y']))
+    return [max(max(v[n] for v in L) - min(v[n] for v in L) for L in g.values()) for n in (0, 1)]
+def moved(T): return max(abs(f['x'] - T[0]['x']) + abs(f['y'] - T[0]['y']) for f in T)
+def inside(T): return all(b[0] >= X0 - 1 and b[2] <= X1 + 1 and b[1] >= Y0 - 1 and b[3] <= Y1 + 1 for f in T for b in f['b'].values())
+def peeks(seconds):
+    """Ses coups d'œil : durées passées caché, puis dehors."""
+    T = bip('follow', seconds); L = [(b['t'], b['oeil']) for a, b in zip(T, T[1:]) if a['oeil'] != b['oeil']]
+    spans = lambda out: [round(b[0] - a[0], 1) for a, b in zip(L, L[1:]) if a[1] == out]
+    return spans(False), spans(True), T
+def hide(corner, edge): bip('corner', corner); bip('follow', 1.5); bip('hide', edge)
+
+for corner, edge in (('bas-droite', 'droite'), ('bas-gauche', 'gauche'), ('haut-droite', 'droite'), ('bas-droite', 'bas'), ('haut-gauche', 'haut')):
+    story(f'coin {corner}, caché derrière le bord {edge}'); bip.far(); hide(corner, edge); T = bip('follow', 6); dx, dy = gaps(T)
+    check('il se cache', T[-1]['cache'], info()['act']); check('les bulles gardent leur place à côté de lui', dx <= 1.5 and (dy <= 1.5 or edge in ('bas', 'haut')), f'{dx:.1f} et {dy:.1f} pt')
+    check('et restent entières à l’écran', inside(T)); bip('back'); T = bip('follow', 2); check('il revient, les bulles avec lui', not T[-1]['cache'] and gaps(T)[0] <= 1.5 and inside(T), info()['act'])
+
+story('coups d’œil'); hide('bas-droite', 'droite'); bip('follow', 3); ins, outs, T = peeks(45)
+check('un toutes les 3 à 6 s, sans s’espacer', len(ins) >= 5 and all(2.7 <= x <= 6.6 for x in ins), ins); check('chacun dure 1,3 à 2,4 s', all(1.1 <= x <= 2.8 for x in outs), outs)
+check('les bulles suivent chacun', gaps(T)[0] <= 1.5, f'{gaps(T)[0]:.1f} pt'); bip('full', 'com.essai'); outs = peeks(20)[1]; check('dans une app en plein écran aussi', len(outs) >= 2, outs); bip('full', 0)
+story('souris sur une bulle'); bip('hover', sid(1)); time.sleep(1.2); bip('hover', sid(1)); bip('follow', .6); T = bip('follow', 9); check('rien ne bouge sous la souris', moved(T) < .5, f'{moved(T):.1f} pt en 9 s')
+bip.far(); ins, outs, T = peeks(12); check('la souris partie, les coups d’œil reprennent', bool(ins or outs))
+
+story('une demande pendant qu’il est caché'); until(lambda: not bip('follow', .05)[-1]['oeil'], 8); bip('follow', .5); p = ask(1); T = bip('follow', 3)
+B = [(f['t'], f['b'][sid(1)], sid(1) in f['on']) for f in T if sid(1) in f['b']]
+last = max((b[0] for a, b in zip(B, B[1:]) if abs(a[1][0] - b[1][0]) + abs(a[1][1] - b[1][1]) > 2), default=0); lit = next((t for t, _, o in B if o), None)
+check('il sort regarder, la carte glisse avec lui', last > 0 and T[-1]['oeil']); check('boutons éteints 0,6 s après le dernier mouvement', lit is not None and lit - last >= .55, f'{(lit or 0) - last:.2f} s')
+check('la carte est entière à l’écran', bool(bip.card(sid(1))) and inside(bip('follow', 1.5))); bip.ready(sid(1)); T = bip('follow', 6); check('et immobile pendant l’attente', moved(T) < .5 and T[-1]['oeil'])
+check('clic sur « Refuser »', bip('click', 'deny', sid(1)) == 'ok'); check('réponse reçue', 'deny' in p.stdout.read()); bip.far(); bip('back'); bip('follow', 1.5)
+
+story('vidéo en plein écran'); bip('video', 1); T = bip('follow', 1.5); b = info(); check('Bip et ses bulles disparaissent', T[-1]['alpha'] == 0); check('plus aucun clic pour lui', not b['souris_prise'])
+bip('mouse', b['x'], b['y'] + 30); time.sleep(2.5); check('même la souris dessus', not info()['souris_prise']); bip.far()
+hook(0, 'Stop', last_assistant_message='Fini.'); time.sleep(1); b = info(); check('une session finit : rien ne s’affiche', b['alpha'] == 0 and not b['pastille'])
+p = ask(2); check('Claude attend : une pastille', bool(until(lambda: info()['pastille'], 4))); f = bip('markframe'); check('et seulement elle', info()['alpha'] == 0); check('au bord, loin des boutons du lecteur', (f[0] < 40 or X1 - f[0] - f[2] < 40) and f[1] > 120, f)
+check('clic sur la pastille', bip('clickmark') == 'ok'); r = bip.card(sid(2), 4); check('la carte arrive, boutons en attente', bool(r) and not r['allow_on']); bip.far(); bip.ready(sid(2)); b = info(); check('carte visible, pastille partie', b['alpha'] > .9 and not b['pastille'])
+bip('follow', 3); check('elle reste tant qu’elle attend', info()['alpha'] > .9); check('clic sur « Refuser »', bip('click', 'deny', sid(2)) == 'ok'); check('réponse reçue', 'deny' in p.stdout.read()); bip.far(); check('répondu : il repart', until(lambda: info()['alpha'] == 0, 4))
+p = ask(2); until(lambda: info()['pastille'], 4); bip('clickmark'); bip.card(sid(2), 4); bip.far(); bip('follow', .8); check('carte rangée avec « – »', bip('click', 'fold', sid(2)) == 'ok'); bip.far(); check('il repart, la pastille revient', until(lambda: info()['alpha'] == 0 and info()['pastille'], 5))
+bip('unseen', 1); time.sleep(.3); bip('unseen', 0); time.sleep(.5); check('écran verrouillé puis rendu : toujours parti', info()['alpha'] == 0)
+bip('video', 0); check('vidéo finie : il revient', until(lambda: info()['alpha'] > .95 and not info()['pastille'], 4)); check('ses bulles aussi', len(bip('rows')['ordre']) == 3)
+p.kill(); hook(2, 'SessionEnd'); until(lambda: not bip.row(sid(2)), 5)
+
+story('vidéo alors qu’il est déjà caché'); hide('bas-droite', 'droite'); bip('follow', 3); bip('video', 1); check('il disparaît', until(lambda: info()['alpha'] == 0, 3)); T = bip('follow', 8); check('rien ne reparaît pendant 8 s', max(f['alpha'] for f in T) == 0)
+bip('video', 0); check('il revient à sa cachette', until(lambda: info()['alpha'] > .95 and info()['cache'], 4)); ins, outs, T = peeks(14); check('et ses coups d’œil reprennent', bool(ins or outs))
+for i in range(2): hook(i, 'SessionEnd')
+finish(bip)

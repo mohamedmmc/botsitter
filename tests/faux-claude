@@ -1,0 +1,15 @@
+#!/bin/bash
+# Un faux Claude Code : répond selon $HOME/mode, et note comment il a été lancé.
+{ echo "LANCÉ dans $PWD : $*"; env | cut -d= -f1 | sort | tr '\n' ' '; echo; cat "$HOME/.claude/projects/x/s.jsonl" 2>&1; cat "$HOME/.claude/settings.json" 2>&1 | head -c 40; echo; } >> "$HOME/journal"
+L='You are currently using your subscription to power your Claude Code usage\n\nCurrent session: 42% used · resets Dec 18 at 11:30pm (Africa/Tunis)\nCurrent week (all models): 78% used · day 3 of 7 · resets Dec 22 at 9am (Africa/Tunis)\nCurrent week (Opus): 93% used · resets Dec 22 at 9am (Africa/Tunis)\n\nWhat'"'"'s contributing to your usage?\nApproximate · sessions on this machine only · shares overlap\n\nLast 24h · 4070 requests · 17 sessions\n  86%  Start fresh when you switch tasks · run /clear'
+say() { printf '{"type":"result","is_error":%s,"result":"%s"}\n' "$1" "$2"; }
+case "$(cat "$HOME/mode")" in
+  connecte) sleep "$(cat "$HOME/delai" 2>/dev/null || echo 0)"; say false "$L" ;;
+  depassement) say false "${L/your subscription to power your Claude Code usage/your overages to power your Claude Code usage. We will automatically switch you back to your subscription rate limits when they reset}" ;;
+  sorti) say false 'Estimated cost: $0.00\nUsage: 0 input' ;;
+  panne) say false 'You are currently using your subscription to power your Claude Code usage\n\nFailed to load usage data' ;;
+  erreur) say true 'Current session: 42% used' ;;
+  charabia) echo 'pas du JSON' ;;
+  code) say false "$L"; exit 3 ;;
+  lent) exec sleep 60 ;;
+esac

@@ -1,0 +1,11 @@
+# Build outputs (./build.sh recreates them)
+build.noindex/
+build/
+Botsitter.app/
+
+# Blender: rendered animation frames (~900 MB) and automatic backups
+blender/anim/frames/
+*.blend1
+
+# macOS
+.DS_Store

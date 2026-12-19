@@ -1,0 +1,208 @@
+import AppKit
+
+// Le Bip d'essai : le vrai code de Bip, conduit par les scripts de tests/ (une commande JSON par ligne, une réponse).
+setvbuf(stdout, nil, _IOLBF, 0)
+// Jamais dans le vrai dossier personnel : ni ~/.claude, ni ~/.bip, ni les réglages de Bip.
+for home in [NSHomeDirectory(), FileManager.default.homeDirectoryForCurrentUser.path] where !home.contains("/bip-essais") {
+    fatalError("dossier personnel inattendu : \(home)")
+}
+
+var opened: [String] = []
+func tReveal(bundleID: String?, tty: String?) { opened.append("\(bundleID ?? "?") \(tty ?? "-")") }
+func tOpen(_ url: URL) { opened.append(url.absoluteString) }
+
+let d = TestDefaults.shared
+d.set(true, forKey: "setupDone"); d.set(false, forKey: "sound"); d.set(false, forKey: "dodge"); d.set(true, forKey: "claudeCodeOffered")
+d.set(60.0, forKey: "homeX"); d.set(60.0, forKey: "homeY")
+Language.choice = .french
+let app = NSApplication.shared, delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+
+func spin(_ t: Double, until ok: () -> Bool = { false }) -> Bool {
+    let end = Date().addingTimeInterval(t)
+    while Date() < end {
+        if ok() { return true }
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+    }
+    return ok()
+}
+
+func event(_ t: NSEvent.EventType, _ p: NSPoint, _ w: NSWindow) -> NSEvent {
+    NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                       windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+}
+
+/// Un clic dans la fenêtre de Bip, comme AppKit le donnerait : la souris posée dessus, la fenêtre doit la prendre,
+/// le bouton doit être actif, et la vue touchée doit être la bonne.
+func click(_ v: NSView, _ r: NSRect) -> String {
+    guard let w = v.window else { return "pas de fenêtre" }
+    let at = { v.convert(NSPoint(x: r.midX, y: r.midY), to: nil) }
+    let ready = spin(4) { tMouse = w.convertPoint(toScreen: at()); return !w.ignoresMouseEvents && ((v as? NSButton)?.isEnabled ?? true) }
+    guard ready else { return "la fenêtre ne prend pas la souris, ou bouton inactif" }
+    let p = at(), hit = w.contentView!.hitTest(w.contentView!.superview!.convert(p, from: nil))
+    guard let hit, hit === v || v.isDescendant(of: hit) else { return "touche \(hit.map { "\(type(of: $0))" } ?? "rien")" }
+    if v is NSButton {          // un bouton attend lui-même que la souris se relève
+        app.postEvent(event(.leftMouseUp, p, w), atStart: false)
+        w.sendEvent(event(.leftMouseDown, p, w))
+    } else {
+        w.sendEvent(event(.leftMouseDown, p, w))
+        w.sendEvent(event(.leftMouseUp, p, w))
+    }
+    return "ok"
+}
+
+/// Les lignes du menu que `body` ouvre (refermé aussitôt), -1 s'il n'en ouvre pas.
+func menuOpened(_ body: () -> Void) -> Int {
+    var items = -1
+    let o = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { n in
+        guard let m = n.object as? NSMenu else { return }
+        items = m.items.count
+        RunLoop.main.add(Timer(timeInterval: 0.25, repeats: false) { _ in m.cancelTrackingWithoutAnimation() }, forMode: .common)
+    }
+    body()
+    _ = spin(0.5) { items >= 0 }
+    NotificationCenter.default.removeObserver(o)
+    return items
+}
+
+func dump(_ m: NSMenu) -> [[String: Any]] {
+    m.items.filter { !$0.isSeparatorItem }.map { i in
+        var o: [String: Any] = ["titre": i.title, "on": i.state == .on, "actif": i.isEnabled, "bulle": i.toolTip ?? ""]
+        if #available(macOS 14.0, *) { o["badge"] = i.badge?.stringValue ?? "" }
+        if #available(macOS 14.4, *) { o["sous"] = i.subtitle ?? "" }
+        if let s = i.submenu { o["menu"] = dump(s) }
+        return o
+    }
+}
+
+func perform(_ title: String, in m: NSMenu) -> Bool {
+    for (n, i) in m.items.enumerated() {
+        if i.title == title, i.action != nil, i.isEnabled { m.performActionForItem(at: n); return true }
+        if let s = i.submenu, perform(title, in: s) { return true }
+    }
+    return false
+}
+
+func run(_ c: [String]) -> Any {
+    let bot = delegate.tBot, stack = bot.tStack
+    let onHim = NSPoint(x: bot.tPos.x, y: bot.tPos.y + 30), w = bot.tWindow
+    func over() -> Bool { spin(4) { tMouse = onHim; return !w.ignoresMouseEvents } }
+    switch c[0] {
+    case "bot": return bot.tInfo
+    case "rows": return ["ordre": stack.order, "plus": stack.tMore.isHidden ? "" : "+", "rangs": stack.tRows.mapValues(\.tInfo)] as [String: Any]
+    // MARK: la souris
+    case "mouse": tMouse = CGPoint(x: Double(c[1])!, y: Double(c[2])!); return "ok"
+    case "hover":
+        if let b = stack.tRows[c[1]] { tMouse = b.window!.convertPoint(toScreen: b.convert(NSPoint(x: b.bounds.midX, y: b.bounds.midY), to: nil)) }
+        return "ok"
+    case "click":
+        if c[1] == "more" { var r = ""; let n = menuOpened { r = click(stack.tMore, stack.tMore.bounds) }; return "\(r), menu de \(n) lignes" }
+        guard let b = stack.tRows[c[2]], let (v, r) = b.tTarget(c[1]) else { return "absent" }
+        return click(v, r)
+    case "clickmark": guard let m = bot.tMark else { return "absente" }; return click(m.tDisc, m.tDisc.bounds)
+    case "pet":
+        guard over() else { return "ne prend pas la souris" }
+        w.sendEvent(event(.leftMouseDown, w.convertPoint(fromScreen: onHim), w))
+        w.sendEvent(event(.leftMouseUp, w.convertPoint(fromScreen: onHim), w))
+        return "ok"
+    case "rightclick":
+        guard over() else { return "ne prend pas la souris" }
+        return "menu de \(menuOpened { w.sendEvent(event(.rightMouseDown, w.convertPoint(fromScreen: onHim), w)) }) lignes"
+    // MARK: son menu
+    case "menu": return dump(delegate.tMenu())
+    case "item": return perform(c[1], in: delegate.tMenu()) ? "ok" : "absent"
+    case "tile", "segment":     // une case ou un choix du menu, dans une fenêtre d'essai hors de l'écran
+        let n = Int(c[1])!, tile = c[0] == "tile"
+        let rows = delegate.tMenu().items.compactMap(\.view).filter { tile ? $0 is ActionRowView : $0 is SegmentRowView }
+        guard let row = rows.dropFirst(tile ? 0 : Int(c[2])!).first else { return "absent" }
+        let off = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 320, height: 80), styleMask: .borderless, backing: .buffered, defer: false)
+        off.isReleasedWhenClosed = false
+        row.enclosingMenuItem?.view = nil
+        off.contentView!.addSubview(row)
+        off.orderFrontRegardless()
+        defer { off.orderOut(nil) }
+        if tile {
+            let t = row.subviews[n], p = t.convert(NSPoint(x: t.bounds.midX, y: t.bounds.midY), to: nil)
+            off.sendEvent(event(.leftMouseDown, p, off)); off.sendEvent(event(.leftMouseUp, p, off))
+            _ = spin(0.1)
+            return "ok"
+        }
+        guard let s = row.subviews.compactMap({ $0 as? NSSegmentedControl }).first else { return "pas de choix" }
+        s.selectedSegment = n
+        _ = s.sendAction(s.action, to: s.target)
+        return "ok"
+    case "menulive":            // le vrai menu, laissé ouvert : ses lignes à l'ouverture, puis après c[1] secondes
+        let menu = delegate.tMenu()
+        var seen: [[String]] = []
+        for (n, t) in [0.05, Double(c[1])!].enumerated() {
+            RunLoop.main.add(Timer(timeInterval: t, repeats: false) { _ in
+                seen.append(menu.items.filter { !$0.isHidden && !$0.isSeparatorItem }.map(\.title))
+                if n == 1 { menu.cancelTrackingWithoutAnimation() }
+            }, forMode: .common)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 80, y: 600), in: nil)
+        return seen
+    case "opened": defer { opened = [] }; return opened      // ce que Bip aurait ouvert (terminal, page web)
+    // MARK: ce que macOS lui dirait
+    case "reduce": bot.tReduce(c[1] == "1"); return "ok"
+    case "full": bot.tFull(c[1] == "0" ? nil : c[1]); return "ok"
+    case "unseen": bot.tUnseen(c[1] == "1"); return "ok"
+    case "video": bot.tVideo(c[1] == "1"); return "ok"
+    case "foreign":             // ces connexions (« port local:port distant ») viennent-elles de ton compte ?
+        let keep = EventServer.port
+        defer { EventServer.port = keep }
+        return c.dropFirst().map { p -> Bool in
+            let x = p.split(separator: ":")
+            EventServer.port = UInt16(x[1])!
+            return EventServer.isYours(port: UInt16(x[0])!)
+        }
+    // MARK: sa place, image par image
+    case "hide": bot.testHide(c.count > 1 ? c[1] : nil); return "ok"
+    case "corner": bot.testCorner(c[1]); return "ok"
+    case "back": bot.dodgeEnabled = true; bot.dodgeEnabled = false; return "ok"     // l'option décochée : il rentre
+    case "track":               // pendant c[1] secondes (avec c[2] : jusqu'à ce qu'il s'arrête, une fois parti)
+        var r: [[Double]] = [], moved = false, still = 0
+        let t0 = CACurrentMediaTime()
+        while CACurrentMediaTime() - t0 < Double(c[1])! {
+            _ = spin(1 / 60.0)
+            let p = bot.tPos, last = r.last
+            let bubbles = !stack.isHidden && stack.alphaValue > 0.05 && stack.tRows.values.contains { !$0.isHidden && $0.alphaValue > 0.05 }
+            r.append([CACurrentMediaTime() - t0, p.x, p.y, bot.tJump, bubbles ? 1 : 0, bot.act == .walk ? 1 : 0])
+            if let last { if hypot(last[1] - p.x, last[2] - p.y) > 0.3 { moved = true; still = 0 } else { still += 1 } }
+            if c.count > 2, moved, still > 40 { break }
+        }
+        return r
+    case "follow":              // sa place et celle de chaque bulle à l'écran, pendant c[1] secondes
+        var r: [[String: Any]] = []
+        let t0 = CACurrentMediaTime()
+        while CACurrentMediaTime() - t0 < Double(c[1])! {
+            _ = spin(1 / 60.0)
+            let b = stack.tRows.mapValues { v -> [Double] in
+                let f = v.window!.convertToScreen(v.superview!.convert(v.frame, to: nil))
+                return [f.minX, f.minY, f.maxX, f.maxY].map(Double.init)
+            }
+            r.append(["t": CACurrentMediaTime() - t0, "x": bot.tPos.x, "y": bot.tPos.y, "oeil": bot.tPeek, "cache": bot.tHiding, "alpha": bot.tAlpha,
+                      "b": b, "on": stack.tRows.filter { $0.value.tInfo["allow_on"] as? Bool == true }.map(\.key)])
+        }
+        return r
+    case "markframe": guard let f = bot.tMark?.frame else { return [] as [Double] }; return [f.minX, f.minY, f.width, f.height].map(Double.init)
+    default: return "commande inconnue"
+    }
+}
+
+NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: nil) { _ in
+    precondition(!SetupAssistant.installerMode, Bundle.main.bundlePath)
+    Thread.detachNewThread {
+        while let l = readLine() {
+            let c = (try? JSONSerialization.jsonObject(with: Data(l.utf8)) as? [String]) ?? ["?"]
+            RunLoop.main.perform(inModes: [.default]) {
+                let r = run(c)
+                print(String(data: try! JSONSerialization.data(withJSONObject: ["r": r]), encoding: .utf8)!)
+            }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+        }
+        DispatchQueue.main.async { app.terminate(nil) }
+    }
+}
+app.run()

@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Prépare les sources du Bip d'essai : le code de Bip tel quel, sauf ce qui toucherait au Mac de celui qui teste
+(sa souris, ses réglages, ses fenêtres, le port de son Bip). Un passage introuvable arrête tout : le code a changé,
+ce fichier est à mettre à jour.      preparer.py <dépôt> <dossier de sortie>"""
+import glob, os, re, shutil, sys
+
+repo, out = sys.argv[1:3]
+shutil.rmtree(out, ignore_errors=True)
+os.makedirs(out)
+for p in glob.glob(repo + '/Sources/*.swift') + glob.glob(repo + '/Sources/Lang/*.swift'):
+    if not p.endswith('/main.swift'): shutil.copy(p, out)
+
+def swap(file, old, new):
+    p = f'{out}/{file}'; s = open(p).read()
+    if old not in s: sys.exit(f'tests/preparer.py : « {old} » introuvable dans Sources/{file}')
+    open(p, 'w').write(s.replace(old, new))
+
+ENV = 'ProcessInfo.processInfo.environment'
+# Son propre port, et aucune fenêtre ni page ouverte : seulement notées (commande « opened »).
+swap('ClaudeLink.swift', 'static let port: UInt16 = 47823', f'static var port = UInt16({ENV}["PORT"]!)!')
+swap('ClaudeLink.swift', 'Self.reveal(bundleID', 'tReveal(bundleID')
+swap('App.swift', 'NSWorkspace.shared.open(', 'tOpen(')
+# La souris et l'écran des essais, pas les vrais. « Réduire les animations » : seulement quand un essai le demande
+# (les Mac de GitHub l'ont toujours activé).
+swap('Bot.swift', 'NSWorkspace.shared.accessibilityDisplayShouldReduceMotion', 'false')
+swap('Bot.swift', 'NSEvent.mouseLocation', 'tMouse')
+swap('Bot.swift', 'NSEvent.pressedMouseButtons', 'tPressed')
+swap('Bot.swift', 'CGEventSource.secondsSinceLastEventType(', 'tIdle(')
+line = 'private func setUnseen(_ why: String, _ on: Bool) {'
+swap('Bot.swift', line, line + '\n        guard why == "essai" || why == Self.filmWhy else { return }')
+swap('VideoWatch.swift', 'private func set(_ on: Bool) {', 'private func set(_ on: Bool, essai: Bool = false) {\n        guard on == playing || essai else { return }')
+# Un Bip « installé », seul, dont les réglages restent en mémoire.
+swap('Setup.swift', 'let p = Bundle.main.bundlePath', 'let p = NSHomeDirectory() + "/Applications/Bip"')
+p = out + '/Variant.swift'; s = open(p).read()
+s, n = re.subn(r'    static func takeOver\(.*?\n    }\n', '    static func takeOver(then: @escaping () -> Void) { then() }\n', s, flags=re.S)
+if n != 1: sys.exit('tests/preparer.py : takeOver introuvable dans Sources/Variant.swift')
+open(p, 'w').write(s)
+# Les mises à jour : demandées au faux GitHub de l'essai, ou à personne.
+swap('Updates.swift', 'URL(string: "https://api.github.com/repos/mohamedmmc/botsitter/releases/latest")!', f'URL(string: {ENV}["GITHUB"] ?? "http://127.0.0.1:9")!')
+swap('Updates.swift', 'Variant.fromMain && !Variant.isDebug', f'{ENV}["GITHUB"] != nil')
+swap('Updates.swift', 'Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"', '"1.31"')
+swap('App.swift', '.now() + 20', '.now() + 0.5')
+
+for p in glob.glob(out + '/*.swift'):
+    s = open(p).read()
+    if 'UserDefaults.standard' in s: open(p, 'w').write(s.replace('UserDefaults.standard', 'TestDefaults.shared'))
+here = os.path.dirname(os.path.abspath(__file__)) + '/swift/'
+shutil.copy(here + 'Defaults.swift', out)
+shutil.copy(here + 'Main.swift', out + '/main.swift')
+for part in open(here + 'Access.swift').read().split('\n//// ')[1:]:
+    name, code = part.split('\n', 1)
+    open(f'{out}/{name}', 'a').write('\n' + code)

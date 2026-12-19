@@ -1,0 +1,143 @@
+# À chaque fusion dans main : fabrique l'image disque (./make-dmg.sh) et la publie en release GitHub.
+# Toujours la dernière : https://github.com/mohamedmmc/botsitter/releases/latest/download/Botsitter.dmg
+# Avant de publier, l'image est installée puis mise à jour sur un Mac neuf.
+# Sur une pull request : la même chose sur macOS 15 et 26, plus toutes les séries de tests/run.sh. Rien n'est publié.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Un nouvel envoi sur une pull request remplace l'essai précédent ; une fusion n'annule jamais la publication d'une autre.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Image disque
+    runs-on: macos-26        # le SDK de macOS 26 (Liquid Glass), sur Apple Silicon
+    timeout-minutes: 30
+    env:
+      # Comme un terminal ordinaire : en UTF-8, le bash de macOS lit « $NOM… » comme une variable « NOM… ».
+      LC_ALL: en_US.UTF-8
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      ref: ${{ steps.controle.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0     # la version compte les fusions dans main : 2.0 pour la première (pareil dans release.sh)
+      - name: Version
+        id: version
+        run: echo "version=2.$(($(git rev-list --count --first-parent HEAD) - 1))" >> "$GITHUB_OUTPUT"
+      - name: Scripts
+        run: |
+          if grep -nE '\$[A-Za-z_][A-Za-z0-9_]*[^ -~[:space:]]' *.sh hooks/*.sh tests/*.sh; then
+            echo "::error::Variable suivie d'un caractère accentué ou spécial : écrire \${NOM}."; exit 1
+          fi
+      - name: Image disque
+        env:
+          BIP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Compilée depuis main, elle contient la vraie release ; sinon elle y porte l'étiquette DEBUG.
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then export BIP_REF="main $(git rev-parse --short HEAD)"; fi
+          ./make-dmg.sh
+      - name: Contrôle de l'image
+        id: controle
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          hdiutil verify -quiet build.noindex/Botsitter.dmg
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/botsitter" build.noindex/Botsitter.dmg
+          APP="$RUNNER_TEMP/botsitter/Install Botsitter.app"
+          codesign --verify --deep --strict "$APP"
+          ls "$APP/Contents/Resources/"setup-*.png "$APP/Contents/Resources/Bip.icns"
+          REF=$(defaults read "$APP/Contents/Info" BipBuildRef)
+          echo "Version dans l'image : $VERSION, $REF"; echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          [[ "$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)" == "$VERSION" ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then [[ "$REF" == "main $(git rev-parse --short HEAD)" ]]; fi
+          hdiutil detach -quiet "$RUNNER_TEMP/botsitter"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Botsitter
+          path: build.noindex/Botsitter.dmg
+          if-no-files-found: error
+          retention-days: 7
+      - name: Bip d'essai
+        if: github.event_name == 'pull_request'
+        run: ./tests/run.sh --compiler build.noindex/essai
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'pull_request'
+        with:
+          name: essai
+          path: build.noindex/essai/bip-essai
+          if-no-files-found: error
+          retention-days: 7
+
+  essais:
+    name: Essais sur ${{ matrix.mac }}
+    needs: image
+    strategy:
+      fail-fast: false
+      matrix:
+        # Les seuls macOS sur Apple Silicon que GitHub prête. À la fusion, macOS 26 seulement : les Mac en macOS 15 manquent
+        # parfois pendant des heures, et la publication attendrait. La pull request les a déjà essayés.
+        mac: ${{ fromJSON(github.event_name == 'push' && '["macos-26"]' || '["macos-15", "macos-26"]') }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 25
+    env:
+      LC_ALL: en_US.UTF-8
+      REF: ${{ needs.image.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: recu
+      - name: Installation et mise à jour
+        run: ./tests/installation.sh "$(find "$PWD/recu" -name Botsitter.dmg)" "Botsitter · $REF"
+      - name: Comportement
+        if: github.event_name == 'pull_request' && !cancelled()
+        run: BIP_ESSAI="$(find "$PWD/recu" -name bip-essai)" ./tests/run.sh
+
+  publier:
+    name: Publication
+    needs: [image, essais]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Botsitter
+      - name: Release GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.image.outputs.version }}
+        run: |
+          cat > notes.md <<'NOTES'
+          **Install**: paste this in Terminal, then double-click “Install Botsitter”. You need a Mac with Apple silicon (M1 or later) and macOS 13 or later.
+
+          ```bash
+          curl -fL -o /tmp/Botsitter.dmg https://github.com/mohamedmmc/botsitter/releases/latest/download/Botsitter.dmg && open /tmp/Botsitter.dmg
+          ```
+
+          Downloaded with a browser, macOS blocks it the first time, because it isn't signed by Apple: go to System Settings › Privacy & Security, scroll down, click “Open Anyway”, then open “Install Botsitter” again.
+
+          ---
+
+          **Installer** : colle cette même ligne dans le Terminal, puis double-clique sur « Install Botsitter ». Téléchargé avec un navigateur, macOS le bloque la première fois : va dans Réglages Système › Confidentialité et sécurité, descends, clique sur « Ouvrir quand même », puis rouvre « Install Botsitter ».
+          NOTES
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" Botsitter.dmg --clobber        # la tâche a été relancée
+          else
+            gh release create "v$VERSION" Botsitter.dmg --target "$GITHUB_SHA" --title "Botsitter $VERSION" --notes-file notes.md --generate-notes
+          fi

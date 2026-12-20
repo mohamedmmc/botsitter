@@ -18,7 +18,8 @@ with open(TALK, 'w') as f:
     f.write(json.dumps(dict(type='custom-title', customTitle=LONG)) + '\n')
     f.write(json.dumps(dict(type='assistant', message=dict(model='claude-opus-5-5', usage=dict(input_tokens=123456, output_tokens=10)))) + '\n')
 for i in range(3): hook(i, 'UserPromptSubmit', prompt=LONG, transcript_path=TALK); hook(i, 'PreToolUse', tool_name='Bash', transcript_path=TALK, tool_input=dict(command='true', description=LONG))
-until(lambda: len(bip('rows')['ordre']) == 3, 5); row = until(lambda: next((i for i in bip('menu') if i['titre'].startswith('Vérifie que')), None), 5) or bip('menu')[0]
+until(lambda: len(bip('rows')['ordre']) == 3, 5); named = lambda: next((i for i in bip('menu') if i['titre'].startswith('Vérifie que')), None)
+until(lambda: (lambda i: i and (not i.get('sous') or '…' in i['sous']))(named()), 5); row = named() or bip('menu')[0]        # l'outil en cours arrive après le nom
 w, h = bip('menusize'); check('étroit, même avec trois longues sessions et leurs tokens', w <= 266 and (not row.get('sous') or row['sous'].endswith('… · 123k')), f'{w:.0f} × {h:.0f} pt')
 check('un long nom est coupé, entier dans sa bulle', row['titre'].endswith('…') and LONG[:50] in row['bulle'], (row['titre'], row['bulle'][:200]))
 for i in range(3): hook(i, 'SessionEnd')

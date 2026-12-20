@@ -27,6 +27,10 @@ def hide(corner, edge):
     until(lambda: T.extend(bip('follow', .1)) or T[-1]['cache'], 5, 0); return T + bip('follow', .6)
 def reach(f, edge): return max({'bas': b[3] - Y0, 'haut': Y1 - b[1], 'droite': X1 - b[0], 'gauche': b[2] - X0}[edge] for b in discs(f))      # jusqu'où elles vont sur l'écran, depuis son bord
 
+def point(row):
+    """La souris sur cette bulle, une fois Bip immobile : en plein coup d'œil, la bulle filerait de sous la souris, qui resterait près de lui et l'appellerait."""
+    until(lambda: moved(bip('follow', .15)) < .2, 8, 0); bip('hover', row)
+
 def head(): return info()['corps'][3] - .8 * 8      # le haut de sa tête, debout
 def over(f, but=()): return all(b[1] >= head() + 2 and b[3] < head() + 60 and abs(b[0] + b[2] - 2 * f['x']) < 160 for k, b in f['b'].items() if k not in but)
 def off(a, b): return a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]      # pas l'une sur l'autre, même d'un coin
@@ -63,7 +67,7 @@ for size in (0, 2, 3, 1):
 hide('bas-droite', 'bas'); until(lambda: not bip('follow', .05)[-1]['oeil'], 8); f = bip('follow', .5)[-1]
 check('en bas, elles tiennent dans le bas de l’écran', reach(f, 'bas') < 60, f'{reach(f, "bas"):.0f} pt, 220 en colonne'); D = f['b'].values(); check('des deux côtés de sa tête', min(b[0] for b in D) < f['x'] - 30 and max(b[2] for b in D) > f['x'] + 30)
 
-story('souris sur l’une d’elles, en arc'); first = bip('rows')['ordre'][0]; bip('hover', first); T = bip('follow', 1.2); r = bip('rows')
+story('souris sur l’une d’elles, en arc'); first = bip('rows')['ordre'][0]; point(first); T = bip('follow', 1.2); r = bip('rows')
 check('sa ligne s’ouvre au-delà de l’arc', r['mot'].get('id') == first and r['mot']['mode'] == 'capsule' and apart(T[-1]) and inside(T), r['mot'].get('titre')); check('aucune ne bouge, il reste caché', max(gaps(T)) < .5 and T[-1]['cache'])
 other = r['ordre'][2]; bip('hover', other); bip('follow', .2); check('une autre : sa ligne à elle', bip('rows')['mot'].get('id') == other); bip('hover', 'mot'); bip('follow', .8); check('la ligne reste ouverte sous la souris', bip('rows')['mot'].get('id') == other)
 bip('opened'); check('un clic dessus ouvre la session', bip('click', 'card', 'mot') == 'ok' and len(bip('opened')) == 1); bip('hover', first); bip('follow', .2); p = ask(int(first.split('-')[1])); bip('follow', 1); r = bip('rows')
@@ -77,7 +81,7 @@ hook(1, 'UserPromptSubmit', prompt='a'); bip('back'); bip('follow', 1.5)
 story('coups d’œil'); hide('bas-droite', 'droite'); bip('follow', 3); ins, outs, T = peeks(45)
 check('un toutes les 3 à 6 s, sans s’espacer', len(ins) >= 5 and all(2.7 <= x <= 6.6 for x in ins), ins); check('chacun dure 1,3 à 2,4 s', all(1.1 <= x <= 2.8 for x in outs), outs)
 check('les bulles suivent chacun', max(gaps(T)) <= 1.5, f'{max(gaps(T)):.1f} pt'); bip('full', 'com.essai'); outs = peeks(20)[1]; check('dans une app en plein écran aussi', len(outs) >= 2, outs); bip('full', 0)
-story('souris sur une bulle'); bip('hover', sid(1)); time.sleep(1.2); bip('hover', sid(1)); bip('follow', .6); T = bip('follow', 9); check('rien ne bouge sous la souris', moved(T) < .5, f'{moved(T):.1f} pt en 9 s')
+story('souris sur une bulle'); point(sid(1)); bip('follow', 1.8); T = bip('follow', 9); check('rien ne bouge sous la souris', moved(T) < .5, f'{moved(T):.1f} pt en 9 s')
 bip.far(); ins, outs, T = peeks(12); check('la souris partie, les coups d’œil reprennent', bool(ins or outs), '' if ins or outs else (T[0]['oeil'], T[-1]['oeil'], info(), json.load(urllib.request.urlopen(f'http://127.0.0.1:{PORT}/state', timeout=5))))
 
 def arrive(x, y, way=(-600, 0)):

@@ -197,6 +197,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         note(bot.roams && !bot.inNotch ? txt.mapRoaming : bot.hasNotch ? txt.mapHintNotch : txt.mapHint, gap: 8)
 
         var rows: [SettingsRow] = []
+        if bot.hasNotch {
+            let side = SetupStyle.segmented(txt.notchSides, selected: Bot.NotchSide.allCases.firstIndex(of: bot.notchSide) ?? 0, width: 250) { [weak self] i in
+                self?.bot.notchSide = Bot.NotchSide.allCases[i]
+            }
+            side.setAccessibilityLabel(txt.notchSide)
+            rows.append(SettingsRow(width: width, title: txt.notchSide, note: txt.notchSideNote, control: side))
+        }
         if ContentWatch.supported {
             let blind = bot.dodgeEnabled && !ContentWatch.allowed
             rows.append(toggle(txt.dodge, blind ? txt.dodgeBlind : nil, on: bot.dodgeEnabled) { [weak self] on in

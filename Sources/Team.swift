@@ -402,7 +402,7 @@ final class NotchTeam {
         }
         if opening {
             window.orderFrontRegardless()
-            go(from: path(0, s.notch.width / 2 + width, s.notch.height, 9), path(p.size), animated ? .spring(slow) : .none)
+            go(from: path(beside: s, width), path(p.size), animated ? .spring(slow) : .none)
         } else if let was, was.size != p.size {
             // Higher, at once: the card it makes room for is already there. Lower, or as wide as the team, softly.
             let higher = p.size.height > was.size.height && p.size.width == was.size.width
@@ -429,7 +429,7 @@ final class NotchTeam {
         closedAt = CACurrentMediaTime() + (animated ? 0.24 : 0)
         window.ignoresMouseEvents = true
         cells.values.forEach { $0.play(false) }
-        go(from: shape.presentation()?.path, path(0, s.notch.width / 2 + ear, s.notch.height, 9), animated ? .soft : .none)
+        go(from: shape.presentation()?.path, path(beside: s, ear), animated ? .soft : .none)
         guard animated, let l = board.layer else { board.alphaValue = 0; return }
         let a = CABasicAnimation(keyPath: "opacity")
         a.fromValue = 1; a.toValue = 0; a.duration = 0.1
@@ -475,6 +475,11 @@ final class NotchTeam {
         CATransaction.commit()
     }
     private func path(_ s: NSSize) -> CGPath { path(s.width / 2, s.width / 2, s.height, 22) }
+    /// As the ear is, closed.
+    private func path(beside s: NotchSpot, _ ear: CGFloat) -> CGPath {
+        let out = s.notch.width / 2 + ear
+        return path(s.side > 0 ? 0 : out, s.side > 0 ? out : 0, s.notch.height, 9)
+    }
     private func path(_ left: CGFloat, _ right: CGFloat, _ down: CGFloat, _ r: CGFloat) -> CGPath {
         NotchEar.outline(left: left, right: right, down: down, round: r, flare: 6)
     }

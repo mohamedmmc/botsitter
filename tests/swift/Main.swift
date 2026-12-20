@@ -169,6 +169,15 @@ func run(_ c: [String]) -> Any {
         return r
     case "drop": tPressed = 0; tClicked = CACurrentMediaTime(); w.sendEvent(event(.leftMouseUp, w.convertPoint(fromScreen: tMouse), w)); return "ok"
     case "notch": return bot.notchState.merging(["taille": bot.tShrink, "oreille": bot.tEar, "bulles": !stack.isHidden, "niveau": w.level.rawValue, "alpha": bot.tBody]) { $1 }
+    case "barre":               // les points libres à droite, puis à gauche de l'encoche (-1 : on ne sait pas ; « cachée » : pas de barre), comme si tu changeais d'app
+        tFree = c[1] == "cachée" ? nil : .init(right: CGFloat(Double(c[1])!), left: c[2] == "-1" ? nil : CGFloat(Double(c[2])!))
+        bot.tLookBeside()
+        return tLooks
+    case "cote":                // le choix c[1] de la rangée « Côté de l'encoche », nil s'il n'y en a pas
+        guard let r = SettingsWindow.tOpen(1, delegate).tRows.first(where: { $0.title == "Côté de l'encoche" }), let s = r.control as? NSSegmentedControl else { return "absente" }
+        s.selectedSegment = Int(c[1])!
+        _ = s.sendAction(s.action, to: s.target)
+        return "ok"
     case "limits": ClaudeUsage.shared.pretend(c[1]); return ClaudeUsage.shared.limits.count      // celles-ci, sans demander à personne
     case "team": return bot.tTeam
     case "noir": return bot.tBlack

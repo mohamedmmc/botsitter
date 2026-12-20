@@ -102,6 +102,9 @@ protocol Texts {
     var corners: [String] { get }          // top left, top right, bottom left, bottom right
     var mapHint: String { get }          // under his screen in small
     var mapHintNotch: String { get }     // the same, on a screen with a notch
+    var notchSide: String { get }
+    var notchSideNote: String { get }
+    var notchSides: [String] { get }     // automatic, left, right
     var mapRoaming: String { get }          // the same while he roams
     var dodgeBlind: String { get }          // under that switch, without the permission it needs
     var onTopNote: String { get }

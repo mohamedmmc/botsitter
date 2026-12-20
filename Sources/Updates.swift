@@ -91,7 +91,7 @@ final class Updates {
         var c = URLComponents(string: issues)!
         c.queryItems = [URLQueryItem(name: "template", value: "bug.yml"),
                         URLQueryItem(name: "bip", value: "\(current) (\(Variant.ref))"),
-                        URLQueryItem(name: "macos", value: "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)")]
+                        URLQueryItem(name: "macos", value: "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)" + (NotchSpot.described.map { ", \($0)" } ?? ""))]
         return c.url!
     }
 }

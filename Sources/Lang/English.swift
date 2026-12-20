@@ -41,6 +41,9 @@ struct English: Texts {
     let corners = ["Top left", "Top right", "Bottom left", "Bottom right"]
     let mapHint = "Click a corner: he leaps there, and it is his."
     let mapHintNotch = "Click a corner, or the notch: he goes there, and it is his home."
+    let notchSide = "Side of the notch"
+    let notchSideNote = "Automatic: where he covers none of your menus."
+    let notchSides = ["Automatic", "Left", "Right"]
     let mapRoaming = "He is roaming. Click a corner and he settles there."
     let dodgeBlind = "It needs a permission: General › Permissions."
     let onTopNote = "Otherwise he lives on the desktop, behind your windows."

@@ -237,7 +237,7 @@ struct English: Texts {
     let setupSwipesTitle = "Follow your swipes"
     let setupSwipesBody = "When you switch desktops, I run along with your fingers. I only listen to that gesture, never to what you type."
     let setupScreenTitle = "See if I'm in the way"
-    let setupScreenBody = "If I cover text or a button, I move aside. To see it, I only look right under me, and keep or send nothing."
+    let setupScreenBody = "If I cover text or a button, I move aside. To see it, I only look right around me, and keep or send nothing."
     let setupPrivacy = "Privacy & Security"
     let setupPaneSwipes = "Input Monitoring"
     let setupPaneScreen = "Screen & System Audio Recording"

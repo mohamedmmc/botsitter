@@ -234,7 +234,7 @@ struct French: Texts {
     let setupSwipesTitle = "Suivre tes swipes"
     let setupSwipesBody = "Quand tu changes de bureau, je cours avec toi, au rythme de tes doigts. Je n'écoute que ce geste, jamais ce que tu tapes."
     let setupScreenTitle = "Voir si je te gêne"
-    let setupScreenBody = "Si je cache du texte ou un bouton, je me pousse. Pour le voir, je regarde juste sous moi, sans rien garder ni envoyer."
+    let setupScreenBody = "Si je cache du texte ou un bouton, je me pousse. Pour le voir, je regarde juste autour de moi, sans rien garder ni envoyer."
     let setupPrivacy = "Confidentialité et sécurité"
     let setupPaneSwipes = "Surveillance de l'entrée"
     let setupPaneScreen = "Enregistrement de l'écran et de l'audio système"

@@ -40,7 +40,7 @@ Claude veut lancer une commande ? Bip te montre laquelle. Clique sur **Autoriser
   </tr>
 </table>
 
-**Ton Mac a une encoche ?** Bip peut habiter dedans. Passe la souris sur lui et elle s'ouvre : un personnage par session, et ce que fait chacun.
+**Ton Mac a une encoche ?** Bip peut habiter dedans. Un point de couleur par session te dit où elle en est. Passe la souris sur lui et l'encoche s'ouvre : un personnage par session, et ce que fait chacun.
 
 <p align="center">
   <img src="docs/images/fr/encoche.webp" width="840" alt="L'encoche ouverte : quatre personnages côte à côte, un par session Claude, avec ce que fait chacun">
@@ -119,11 +119,20 @@ Sur un Mac à encoche, il peut aussi habiter dedans, tout petit : choisis **Enco
 </details>
 
 <details>
+<summary><b>Que veulent dire les points dans l'encoche ?</b></summary>
+<br>
+
+Un point par session, dès que tu en as deux : 🟠 elle travaille, 🔴 elle t'attend, 🟢 elle a fini, 🟡 elle a eu un souci.
+
+Un petit anneau rouge au-dessus ? Tu approches d'une limite de ton forfait Claude. Bip te dit laquelle à 90 %, et quand ça reprend.
+</details>
+
+<details>
 <summary><b>Pourquoi demande-t-il deux autorisations ?</b></summary>
 <br>
 
 - **Surveillance de l'entrée** : pour courir avec toi quand tu changes de bureau. Il suit ce geste, pas ce que tu tapes.
-- **Enregistrement de l'écran** : pour voir s'il cache quelque chose, et se pousser. Il regarde juste sous lui, sans rien garder ni envoyer.
+- **Enregistrement de l'écran** : pour voir s'il cache quelque chose, et se pousser. Il regarde juste sous lui, ou la barre des menus quand il vit dans l'encoche, sans rien garder ni envoyer.
 </details>
 
 <details>
@@ -137,7 +146,9 @@ Non. Ce que tes sessions Claude disent à Bip reste sur ton Mac. Une fois par jo
 <summary><b>Comment le mettre à jour ?</b></summary>
 <br>
 
-Bip te prévient. Clique sur **Télécharger Botsitter…** dans son menu, ou recolle la ligne de l'étape 1. Double-clique sur **Install Botsitter**, puis clique sur **Mettre à jour**. Tes réglages sont gardés.
+Bip te prévient. Clique sur **Mettre à jour Botsitter** dans son menu : il télécharge la nouvelle version, vérifie que c'est la vraie, s'installe et revient tout seul. Tes réglages et tes autorisations sont gardés.
+
+Tu as la 2.8 ou une plus ancienne ? Une dernière fois, recolle la ligne de l'étape 1, double-clique sur **Install Botsitter**, puis clique sur **Mettre à jour**.
 </details>
 
 <details>

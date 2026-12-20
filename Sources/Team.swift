@@ -66,17 +66,25 @@ struct TeamMember: Equatable {
 
     init(_ m: BubbleModel, _ h: Hero, pixel: Bool) {
         (id, hero, self.pixel, name, line) = (m.id, h, pixel, m.title, m.line)
-        switch m.state {
-        case .working: scene = .work
-        case .waiting: scene = .wait; line = txt.waitsForYou
-        case .done: scene = .done; line = txt.finished
-        case .error: scene = .error
-        }
+        scene = .init(m.state)
+        if scene == .wait { line = txt.waitsForYou } else if scene == .done { line = txt.finished }
     }
     init(alone h: Hero, pixel: Bool) { (id, hero, scene, self.pixel, name, line) = ("", h, .rest, pixel, h.name, txt.noSession) }
+}
 
-    fileprivate var color: NSColor? {
-        switch scene {
+extension TeamArt.Scene {
+    init(_ s: BubbleModel.State) {
+        switch s {
+        case .working: self = .work
+        case .waiting: self = .wait
+        case .done: self = .done
+        case .error: self = .error
+        }
+    }
+
+    /// Its dot.
+    var color: NSColor? {
+        switch self {
         case .work: return WorkDots.orange
         case .wait: return .systemRed
         case .done: return .systemGreen
@@ -132,10 +140,10 @@ final class TeamCell: NSView {
         member = m
         name.stringValue = m.name
         line.stringValue = m.line
-        dot.isHidden = m.color == nil
-        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance { dot.backgroundColor = m.color?.cgColor }
+        dot.isHidden = m.scene.color == nil
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance { dot.backgroundColor = m.scene.color?.cgColor }
         // The dot, then the name, centered together.
-        let room = bounds.width - 12, dotted: CGFloat = m.color == nil ? 0 : 10
+        let room = bounds.width - 12, dotted: CGFloat = m.scene.color == nil ? 0 : 10
         let w = min(room - dotted, ceil(name.cell?.cellSize.width ?? 0)), x = ((bounds.width - dotted - w) / 2).rounded()
         dot.frame = NSRect(x: x, y: 91, width: 6, height: 6)
         name.frame = NSRect(x: x + dotted, y: 86, width: w, height: 16)

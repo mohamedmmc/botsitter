@@ -38,6 +38,18 @@ def film(seconds=1):
     until(lambda: bip('noir')[1], 5, .005); end = time.time() + seconds; r = []
     while time.time() < end: r.append(bip('noir')); time.sleep(.01)
     return r
+def yes(i, p): bip('hover', sid(i)); bip.ready(sid(i)); bip('click', 'allow', sid(i)); p.stdout.read(); leave()
+N = lambda: bip('notch'); dots = lambda: N()['points']
+story('fermée'); bip.far(); n = N(); seen = [e.split(' · ')[2] for e in (knock(), N()['equipe'])[1]]; leave()
+check('un point par session, dans l’ordre de l’équipe', len(n['points']) == 4 and n['points'] == seen, [n['points'], seen]); check('à peine plus large', 44 < n['oreille_pt'] <= 52, n['oreille_pt'])
+hook(3, 'UserPromptSubmit', prompt='a'); check('il change avec elle', until(lambda: dots().count('work') == 3, 3), dots()); hook(3, 'Stop'); check('et de nouveau', until(lambda: dots().count('work') == 2, 3), dots())
+
+story('sans te couper'); bip('tape', 3); t0 = time.time(); p = ask(1); check('tu tapes : elle attend, son point au rouge', bool(until(lambda: 'wait' in dots(), 3)) and (time.sleep(1) or not T()['ouverte']) and N()['attend_une_pause'], N())
+check('à ta première pause, elle s’ouvre', bool(until(lambda: T()['ouverte'], 5)) and 4 < time.time() - t0 < 6, f'{time.time() - t0:.1f} s'); bip('tape', 2); time.sleep(1); check('ouverte, elle ne se referme pas quand tu tapes', T()['ouverte']); yes(1, p); check('répondu : fermée, plus de rouge', until(lambda: 'wait' not in dots(), 3), dots())
+bip('tape', 60); t0 = time.time(); p = ask(1); check('sans pause : dix secondes, pas plus', bool(until(lambda: T()['ouverte'], 14)) and 9 < time.time() - t0 < 12, f'{time.time() - t0:.1f} s'); bip('tape', -1e6); yes(1, p)
+bip('devant', 1); p = ask(2); until(lambda: 'wait' in dots(), 3); time.sleep(2); check('la session est déjà sous tes yeux : elle reste fermée', not T()['ouverte'] and N()['attend_une_pause']); check('la souris l’ouvre tout de suite', bool(knock())); check('et elle se referme derrière elle', leave())
+bip('devant', 0); check('tu vas dans une autre app : elle s’ouvre', bool(until(lambda: T()['ouverte'], 2))); yes(2, p)
+
 story('une question'); p = ask(1); f = film(); down = f[-1][2]; seen = next((v for v in f if v[3] > 0), None)
 check('elle s’ouvre en douceur : le noir descend, puis sa carte paraît', any(v[2] < .6 * down for v in f) and bool(seen) and seen[2] > .85 * down, [round(x, 2) for x in (seen or [])[2:]] + [down])
 t = until(lambda: (lambda t: t if t['ouverte'] else None)(T()), 5); check('elle s’ouvre d’elle-même', bool(t)); c = bip.card(sid(1)); time.sleep(.5); t = T()

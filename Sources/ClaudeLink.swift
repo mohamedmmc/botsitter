@@ -2144,11 +2144,14 @@ final class ClaudeLink {
     /// the one you wrote to last there (an app holds several sessions: another tab's request is not before your
     /// eyes). Bip's card still shows, without the sound. Only looked at when a request comes (one question to
     /// macOS, nothing kept running).
-    private func watching(_ s: ClaudeSession) -> Bool {
-        guard let app = s.appBundleID, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == app,
-              Self.secondsSinceInput() < 5 else { return false }
+    private func watching(_ s: ClaudeSession) -> Bool { Self.secondsSinceInput() < 5 && isInFront(s) }
+
+    /// Its app is in front, and it is the one you wrote to last there.
+    private func isInFront(_ s: ClaudeSession) -> Bool {
+        guard let app = s.appBundleID, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == app else { return false }
         return Self.isLastWritten(s, among: sessions.values.filter { $0.appBundleID == app })
     }
+    func isInFront(_ id: String) -> Bool { sessions[id].map(isInFront) ?? false }
 
     /// Of these sessions, the one you sent a message to last. The only one there is, even if Bip heard no message.
     static func isLastWritten(_ s: ClaudeSession, among all: [ClaudeSession]) -> Bool {

@@ -10,9 +10,10 @@ extension AppDelegate {
 //// Bot.swift
 var tMouse = CGPoint(x: -5000, y: -5000), tPressed = 0      // la souris des essais, jamais la vraie
 var tClicked = -1e6                                         // quand le dernier clic a eu lieu
+var tTyped = -1e6                                           // jusqu'à quand l'essai tape au clavier
 func tIdle(_ s: CGEventSourceStateID, eventType: CGEventType) -> Double {
     switch eventType {
-    case .keyDown: return 1e5
+    case .keyDown: return max(0, CACurrentMediaTime() - tTyped)
     case .leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp: return CACurrentMediaTime() - tClicked
     default: return 0
     }

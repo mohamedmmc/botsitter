@@ -39,9 +39,9 @@ struct NotchSpot: Equatable {
         let beside = 3 + b.half * unit(b), behind: CGFloat = -34
         return CGPoint(x: ((side > 0 ? notch.maxX : notch.minX) + side * (behind + (beside - behind) * out)).rounded(), y: notch.minY + 4)
     }
-    /// The ear, beside the notch, around him (`b`; nil: he is behind it).
-    func ear(_ b: Build?) -> NSRect {
-        let w = b.map { (2 * $0.half * unit($0) + 9).rounded(.up) } ?? 0
+    /// The ear, beside the notch, around him (`b`; nil: he is behind it), and past him, that much for `marks`.
+    func ear(_ b: Build?, marks: CGFloat = 0) -> NSRect {
+        let w = ((b.map { 2 * $0.half * unit($0) + 9 } ?? (marks > 0 ? 8 : 0)) + (marks > 0 ? marks + 2 : 0)).rounded(.up)
         return NSRect(x: side > 0 ? notch.maxX : notch.minX - w, y: notch.minY, width: w, height: notch.height)
     }
 
@@ -58,14 +58,28 @@ struct NotchSpot: Equatable {
     }
 }
 
+/// What his ear says of your sessions while the notch is closed: a still dot for each, past him, its color what it is doing.
+struct EarMarks: Equatable {
+    var dots: [TeamArt.Scene] = []
+    private static let dot: CGFloat = 5, gap: CGFloat = 2
+    var width: CGFloat { dots.isEmpty ? 0 : Self.dot }
+
+    /// Each dot, in a column `height` high, from its top left.
+    func places(_ height: CGFloat) -> [NSRect] {
+        let d = Self.dot, all = CGFloat(dots.count) * (d + Self.gap) - Self.gap, top = ((height - all) / 2).rounded()
+        return dots.indices.map { NSRect(x: 0, y: top + CGFloat($0) * (d + Self.gap), width: d, height: d) }
+    }
+}
+
 /// The black beside the notch: a window of its own, under his, that clicks go through (his own takes them).
 final class NotchEar {
     /// Over the menu bar, under the menus.
     static let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
 
     let window = BotPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 40), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    private let shape = CAShapeLayer()
+    private let shape = CAShapeLayer(), column = CALayer()
     private(set) var isOpen = false
+    private(set) var marks = EarMarks()
     private var spot: NotchSpot?
     private var width: CGFloat = 0
 
@@ -77,7 +91,47 @@ final class NotchEar {
         v.wantsLayer = true
         shape.fillColor = .black
         root.addSublayer(shape)
+        root.addSublayer(column)
         window.contentView = v
+    }
+
+    /// These dots, along its outer edge (`open` it as wide as they need). Nothing is drawn again until one changes.
+    func show(_ m: EarMarks, animated: Bool) {
+        guard m != marks || column.sublayers?.count ?? 0 != m.dots.count else { return }
+        let appears = marks.dots.isEmpty && !m.dots.isEmpty
+        marks = m
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        while column.sublayers?.count ?? 0 > m.dots.count { column.sublayers?.last?.removeFromSuperlayer() }
+        while column.sublayers?.count ?? 0 < m.dots.count { column.addSublayer(CALayer()) }
+        placeMarks()
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            for (l, s) in zip(column.sublayers ?? [], m.dots) { l.backgroundColor = s.color?.cgColor }
+        }
+        CATransaction.commit()
+        if appears { reveal(animated) }
+    }
+
+    /// Once the black is there for them.
+    private func reveal(_ animated: Bool) {
+        column.removeAnimation(forKey: "in")
+        guard animated else { return }
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = 0
+        a.duration = 0.2
+        a.beginTime = CACurrentMediaTime() + 0.18
+        a.fillMode = .backwards
+        column.add(a, forKey: "in")
+    }
+
+    private func placeMarks() {
+        guard let s = spot else { return }
+        let h = s.notch.height, out = s.notch.width / 2 + width - 6
+        column.frame = NSRect(x: s.side > 0 ? out - marks.width : window.frame.width - out, y: 4, width: marks.width, height: h)
+        for (l, r) in zip(column.sublayers ?? [], marks.places(h)) {
+            l.frame = NSRect(x: r.minX, y: h - r.maxY, width: r.width, height: r.height)
+            l.cornerRadius = r.width / 2
+        }
     }
 
     /// Opens beside that notch, `width` wide, like something soft; at once without `animated`. At another side, or another
@@ -91,6 +145,19 @@ final class NotchEar {
         // (Room for a wider ear: its window does not move as it grows.)
         let w = s.notch.width / 2 + max(width, 70) + 24
         window.setFrame(NSRect(x: s.side > 0 ? s.notch.midX : s.notch.midX - w, y: s.notch.minY - 4, width: w, height: s.notch.height + 4), display: false)
+        let was = column.position
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        placeMarks()
+        column.opacity = 1
+        CATransaction.commit()
+        if !isOpen || moved { reveal(animated) } else if animated, column.animation(forKey: "in") == nil, was != column.position {
+            let a = CABasicAnimation(keyPath: "position")        // along with the edge
+            a.fromValue = NSValue(point: was)
+            a.duration = 0.2
+            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            column.add(a, forKey: "move")
+        }
         isOpen = true
         window.orderFrontRegardless()
         go(width, animated)
@@ -100,6 +167,10 @@ final class NotchEar {
     func close(animated: Bool) {
         guard isOpen else { return }
         isOpen = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        column.opacity = 0
+        CATransaction.commit()
         go(0, animated)
         DispatchQueue.main.asyncAfter(deadline: .now() + (animated ? 0.3 : 0)) { [weak self] in
             if let self, !self.isOpen { self.window.orderOut(nil); self.shape.path = nil }

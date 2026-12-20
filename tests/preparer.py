@@ -27,6 +27,10 @@ swap('Bot.swift', 'NSWorkspace.shared.accessibilityDisplayShouldReduceMotion', '
 swap('Bot.swift', 'NSEvent.mouseLocation', 'tMouse')
 swap('Bot.swift', 'NSEvent.pressedMouseButtons', 'tPressed')
 swap('Bot.swift', 'CGEventSource.secondsSinceLastEventType(', 'tIdle(')
+# Le champ où l'on écrit sa réponse ne prend pas le clavier de celui qui teste, sauf si l'essai le demande.
+swap('CardReply.swift', '        makeKey()', f'        if {ENV}["CLAVIER"] != nil {{ makeKey() }}')
+# La fenêtre des réglages s'ouvre hors de l'écran, sans passer devant l'app de celui qui teste.
+swap('Settings.swift', '        NSApp.activate(ignoringOtherApps: true)\n        window.makeKeyAndOrderFront(nil)', '        window.setFrameOrigin(NSPoint(x: -4000, y: -4000))\n        window.orderFrontRegardless()')
 line = 'private func setUnseen(_ why: String, _ on: Bool) {'
 swap('Bot.swift', line, line + '\n        guard why == "essai" || why == Self.filmWhy else { return }')
 swap('VideoWatch.swift', 'private func set(_ on: Bool) {', 'private func set(_ on: Bool, essai: Bool = false) {\n        guard on == playing || essai else { return }')

@@ -74,6 +74,43 @@ enum SetupArt: String, CaseIterable {
                   let png = NSBitmapImageRep(cgImage: final).representation(using: .png, properties: [:]) else { continue }
             try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent(art.file))
         }
+        Hero.allCases.forEach { portrait($0, to: dir) }
+    }
+
+    /// Each character standing, for the settings window: trimmed, centered, his feet near the bottom of a 320 px square.
+    private static func portrait(_ who: Hero, to dir: String) {
+        guard let b = Bip3D(who) else { return }
+        let up = (who.build.up * 8).rounded(), size = NSSize(width: 250, height: 216 + up)
+        b.layout(size: size, unit: 8, feetPad: 19, scale: 2)
+        let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
+        renderer.scene = b.scene
+        renderer.pointOfView = b.cameraNode
+        _ = renderer.snapshot(atTime: 0, with: CGSize(width: 200, height: 200), antialiasingMode: .multisampling4X)
+        var f = Bip3DFrame(pose: Pose(), act: .idle, lift: 0, walkDirX: 0, running: false, now: 1, dt: 1.0 / 60)
+        f.mood = Mood3D(brows: .soft, mouth: .smile)
+        for i in 0..<150 { f.now = 1 + Double(i) / 60; b.update(f) }
+        let img = renderer.snapshot(atTime: 0, with: CGSize(width: size.width * 4, height: size.height * 4), antialiasingMode: .multisampling4X)
+        guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil), let box = solid(cg),
+              let out = CGContext(data: nil, width: 320, height: 320, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        let k = 304 / max(box.width, box.height), w = CGFloat(cg.width) * k, h = CGFloat(cg.height) * k
+        out.interpolationQuality = .high
+        // Core Graphics counts from the bottom, the picture's rows from the top.
+        out.draw(cg, in: CGRect(x: 160 - box.midX * k, y: 8 - (CGFloat(cg.height) - box.maxY) * k, width: w, height: h))
+        guard let final = out.makeImage(), let png = NSBitmapImageRep(cgImage: final).representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("hero-\(who.rawValue).png"))
+    }
+
+    /// What isn't see-through in it (his shadow on the ground is), rows counted from the top.
+    private static func solid(_ cg: CGImage) -> CGRect? {
+        let w = cg.width, h = cg.height
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        guard let c = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        c.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var (x0, x1, y0, y1) = (w, -1, h, -1)
+        for y in 0..<h { for x in 0..<w where px[(y * w + x) * 4 + 3] > 150 { (x0, x1, y0, y1) = (min(x0, x), max(x1, x), min(y0, y), max(y1, y)) } }
+        return x1 < 0 ? nil : CGRect(x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1)
     }
 }
 

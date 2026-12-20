@@ -1,10 +1,10 @@
 import AppKit
 
-/// Pieces of Bip's menu that a plain menu item can't show: a header with his face, a row of round
-/// action buttons, and segmented choices that apply at once while the menu stays open.
+/// Pieces of Bip's menu that a plain menu item can't show: a header with his face, and a row of round action buttons.
+/// All that is set once and for all is in his settings window (`SettingsWindow`).
 /// The same menu opens on a right-click on Bip and from the menu bar. Nothing here runs while it is closed.
 enum MenuKit {
-    static let width: CGFloat = 320
+    static let width: CGFloat = 264
     static let inset: CGFloat = 14
 
     static func item(_ view: NSView) -> NSMenuItem {
@@ -27,6 +27,17 @@ enum MenuKit {
         guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
         guard let color else { return img }
         return img.withSymbolConfiguration(.init(paletteColors: [color])) ?? img
+    }
+
+    /// Cut to what a line has room for, `tail` kept whole at its end: one long name would widen the whole menu.
+    /// (No `NSMenuItem.badge`: a single one takes a 70 pt column from every line.)
+    static func fit(_ s: String, _ font: NSFont, tail: String = "") -> String {
+        let room = width - 57           // its icon and the margins: 55 pt
+        func wide(_ t: String) -> Bool { (t as NSString).size(withAttributes: [.font: font]).width > room }
+        guard wide(s + tail) else { return s + tail }
+        var t = s
+        while !t.isEmpty, wide(t + "…" + tail) { t.removeLast() }
+        return t.trimmingCharacters(in: .whitespaces) + "…" + tail
     }
 
     /// A colored dot, the size of a menu item's icon.
@@ -200,48 +211,5 @@ final class ActionTile: NSView {
         enclosingMenuItem?.menu?.cancelTracking()
         let run = action.run
         DispatchQueue.main.async(execute: run)
-    }
-}
-
-/// A label and a segmented control: picking a segment applies at once and leaves the menu open,
-/// so you see Bip change behind it.
-final class SegmentRowView: NSView {
-    private let onChange: (Int) -> Void
-    private let title: NSTextField, control: NSSegmentedControl
-
-    init(label: String, options: [String], selected: Int, onChange: @escaping (Int) -> Void) {
-        self.onChange = onChange
-        title = NSTextField(labelWithString: label)
-        control = NSSegmentedControl(labels: options, trackingMode: .selectOne, target: nil, action: nil)
-        super.init(frame: NSRect(x: 0, y: 0, width: MenuKit.width, height: 30))
-        autoresizingMask = [.width]
-        let x = MenuKit.inset, labelW: CGFloat = 80
-        title.font = .menuFont(ofSize: 0)
-        title.lineBreakMode = .byTruncatingTail
-        title.frame = NSRect(x: x, y: 7, width: labelW, height: 17)
-        addSubview(title)
-
-        control.controlSize = .small
-        control.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        control.segmentDistribution = .fillEqually
-        control.selectedSegment = selected
-        control.target = self
-        control.action = #selector(changed(_:))
-        control.setAccessibilityLabel(label)
-        let h = control.fittingSize.height
-        control.frame = NSRect(x: x + labelW, y: (bounds.height - h) / 2, width: bounds.width - x - labelW - MenuKit.inset, height: h)
-        control.autoresizingMask = [.width]
-        addSubview(control)
-    }
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    @objc private func changed(_ sender: NSSegmentedControl) { onChange(sender.selectedSegment) }
-
-    /// Shows another choice, without it being picked; not `enabled`, nothing can be, and `hint` says why.
-    func select(_ i: Int, enabled: Bool, hint: String?) {
-        control.selectedSegment = i
-        control.isEnabled = enabled
-        title.textColor = enabled ? .labelColor : .disabledControlTextColor
-        toolTip = hint
     }
 }

@@ -27,7 +27,7 @@ Bip vit dans un coin de ton écran et garde un œil sur **Claude Code**. Fais au
 
 ## 💬 Réponds d'un clic
 
-Claude veut lancer une commande ? Bip te montre laquelle. Clique sur **Autoriser** ou **Refuser**, sans changer de fenêtre.
+Claude veut lancer une commande ? Bip te montre laquelle. Clique sur **Autoriser** ou **Refuser**, sans changer de fenêtre. Claude a des questions ? Choisis une réponse, ou écris la tienne, au même endroit.
 
 <p align="center">
   <img src="docs/images/fr/carte.webp" width="640" alt="Bip lève la main à côté d'une carte avec deux boutons, Refuser et Autoriser">
@@ -122,7 +122,7 @@ Pour l'appeler : clique sur son icône dans la barre des menus, puis **Viens ici
 <summary><b>Est-ce qu'il envoie mes données quelque part ?</b></summary>
 <br>
 
-Non. Ce que tes sessions Claude disent à Bip reste sur ton Mac. Une fois par jour, il demande juste à GitHub le numéro de la dernière version. Tu peux couper ça dans son menu › **Réglages** › **Vérifier les mises à jour**.
+Non. Ce que tes sessions Claude disent à Bip reste sur ton Mac. Une fois par jour, il demande juste à GitHub le numéro de la dernière version. Tu peux couper ça dans son menu › **Réglages…** › **Général** › **Vérifier les mises à jour**.
 </details>
 
 <details>
@@ -136,7 +136,7 @@ Bip te prévient. Clique sur **Télécharger Botsitter…** dans son menu, ou re
 <summary><b>Comment le désinstaller ?</b></summary>
 <br>
 
-1. Clic droit sur Bip › **Réglages** : clique sur **Déconnecter de Claude Code** et décoche **Lancer à l'ouverture de session**.
+1. Clic droit sur Bip › **Réglages…** : clique sur **Déconnecter de Claude Code** (dans **Claude**) et coupe **Lancer à l'ouverture de session** (dans **Général**).
 2. Clique sur **Quitter Botsitter**.
 3. Mets **Botsitter** à la corbeille, depuis ton dossier Applications.
 
@@ -150,7 +150,7 @@ Pour ne rien laisser du tout, supprime aussi le dossier `~/.bip`, lance `default
 Il faut une puce Apple (M1 ou plus récent) et macOS 13 ou plus. Botsitter est essayé sur macOS 26. Sur les versions plus anciennes, il devrait marcher, mais ce n'est pas encore vérifié : [dis-nous](https://github.com/mohamedmmc/botsitter/issues/new?template=bug.yml) !
 </details>
 
-**Un souci ?** Dans le menu de Bip › **Réglages** › **Signaler un problème…**, ou [ici](https://github.com/mohamedmmc/botsitter/issues/new?template=bug.yml).
+**Un souci ?** Dans le menu de Bip › **Réglages…** › **Général** › **Signaler un problème…**, ou [ici](https://github.com/mohamedmmc/botsitter/issues/new?template=bug.yml).
 
 ## 🔧 Pour les curieux
 

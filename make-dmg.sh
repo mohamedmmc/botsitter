@@ -72,7 +72,12 @@ fi
 
 chmod -Rf go-w "$MOUNT" 2>/dev/null || true
 sync
-hdiutil detach -quiet "$DEV" || hdiutil detach -quiet -force "$DEV"
+# Le Finder ou Spotlight le tient parfois encore un instant (« Resource busy », code 16).
+for try in 1 2 3 4 5; do
+  hdiutil detach -quiet "$DEV" && break
+  sleep 2
+  [[ "$try" == 5 ]] && hdiutil detach -quiet -force "$DEV"
+done
 hdiutil convert -quiet "$RW" -format UDZO -imagekey zlib-level=9 -o "$OUT"
 rm -f "$RW"
 rm -rf "$STAGE"

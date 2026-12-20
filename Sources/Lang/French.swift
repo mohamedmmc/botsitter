@@ -18,16 +18,12 @@ struct French: Texts {
     func limitWeek(_ model: String) -> String { "Semaine · \(model)" }
     func limitResets(_ time: String, day: String?) -> String { "Repart à zéro " + (day.map { "le \($0) " } ?? "") + "à \(time)" }
     let limitHint = "Voir le détail sur claude.ai"
-    let limitsSignedOut = "Limites d'usage : Claude Code à connecter"
     let limitsSignedOutHint = "Bip les demande à Claude Code (/usage), sans jamais voir ta connexion. L'app Claude garde la sienne pour elle : pour les voir ici, connecte Claude Code une fois dans un terminal (claude auth login), puis rouvre ce menu."
     func cost(_ amount: String) -> String { "Coût noté par Claude Code : \(amount) (au prix de l'API : avec un abonnement, rien de plus à payer)" }
-    let appearance = "Apparence"
     let size = "Taille"
     let sizes = ["Petit", "Moyen", "Grand", "Énorme"]
-    let character = "Personnage"
     let style = "Style"
     func styleHint(_ name: String) -> String { "Le style Pixel n'existe que pour Bip : \(name) est toujours en 3D." }
-    let behavior = "Comportement"
     let wander = "Se balade sur l'écran"
     let onTop = "Au-dessus des fenêtres"
     let dodge = "Se pousse s'il cache quelque chose"
@@ -36,12 +32,23 @@ struct French: Texts {
     let quietInFocus = "Silencieux en mode Concentration"
     let focusNotAllowed = "Autorise-moi dans Réglages › Confidentialité et sécurité › Concentration"
     let permissions = "Autorisations"
-    let allowScreen = "Voir si je te gêne : autoriser Botsitter…"
-    let allowSwipes = "Suivre les swipes en direct : autoriser Botsitter…"
     let settings = "Réglages"
     let language = "Langue"
-    func automatic(_ language: String) -> String { "Automatique (\(language))" }
     let launchAtLogin = "Lancer à l'ouverture de session"
+    let settingsPages = ["Personnage", "Sa place", "Alertes", "Claude", "Général"]
+    let corners = ["En haut à gauche", "En haut à droite", "En bas à gauche", "En bas à droite"]
+    let mapHint = "Clique sur un coin : il y file, et c'est le sien."
+    let mapRoaming = "Il se balade. Clique sur un coin pour qu'il s'y installe."
+    let dodgeBlind = "Il lui faut une autorisation : Général › Autorisations."
+    let onTopNote = "Sinon il vit sur le bureau, derrière tes fenêtres."
+    let wanderNote = "Sinon il reste dans son coin."
+    let soundNote = "Une permission, une question, un plan à valider."
+    let quietNote = "Sa carte s'ouvre quand même, sans bruit."
+    let talksNote = "Ses petits mots. Les cartes de Claude restent."
+    let automaticShort = "Automatique"
+    let limitSessionShort = "5 h"
+    let limitWeekShort = "Sem."
+    func askHim(_ name: String) -> String { "Demande à \(name)" }
     func newBip(_ version: String) -> String { "Télécharger Botsitter \(version)…" }
     func newBipHint(_ current: String) -> String { "Une nouvelle version est sortie (tu as la \(current)). Ouvre sa page sur GitHub : télécharge Botsitter.dmg, puis ouvre « Install Botsitter ». Tes réglages sont gardés." }
     let checkUpdates = "Vérifier les mises à jour"
@@ -53,6 +60,7 @@ struct French: Texts {
 
     // MARK: Status
     func portBusy(_ port: UInt16) -> String { "Claude Code : connexion indisponible (port \(port) occupé ?)" }
+    let portBusyNote = "Une autre app s'en sert, peut-être un deuxième Botsitter. Quitte-la, puis rouvre Botsitter."
     let noSession = "Aucune session Claude"
     func sessions(_ n: Int) -> String { "\(n) session\(n > 1 ? "s" : "") Claude" }
     func workingSessions(_ working: Int, of total: Int) -> String {
@@ -64,7 +72,7 @@ struct French: Texts {
     // MARK: Claude Code connection
     let connectClaude = "Connecter à Claude Code"
     let connectClaudeHint = "Installe le hook de Botsitter et l'ajoute à ~/.claude/settings.json (une copie du fichier est gardée à côté)"
-    let updateClaude = "Mettre à jour la connexion à Claude Code"
+    let updateClaude = "Mettre à jour la connexion"
     func updateClaudeHint(events: [String], script: Bool) -> String {
         var parts: [String] = []
         if !events.isEmpty { parts.append("ajoute \(events.joined(separator: ", ")) à ~/.claude/settings.json") }
@@ -107,6 +115,13 @@ struct French: Texts {
     let allowButton = "Autoriser"
     let denyButton = "Refuser"
     let foldCard = "Replier la carte"
+    let otherAnswer = "Autre réponse…"
+    let typeAnswer = "Écris ta réponse, puis Entrée"
+    let sendButton = "Envoyer"
+    let nextButton = "Suivant"
+    let addButton = "Ajouter"
+    let backButton = "Retour"
+    func question(_ n: Int, of total: Int) -> String { "\(n) sur \(total)" }
     func always(_ rules: String, session: Bool) -> String { "Toujours \(rules) · \(session ? "cette session" : "ce projet")" }
     func openFolder(_ path: String) -> String { "Ouvrir \(path) · cette session" }
     let deniedFromBip = "L'utilisateur a refusé depuis Botsitter."

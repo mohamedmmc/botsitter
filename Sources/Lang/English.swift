@@ -18,16 +18,12 @@ struct English: Texts {
     func limitWeek(_ model: String) -> String { "This week · \(model)" }
     func limitResets(_ time: String, day: String?) -> String { "Resets " + (day.map { "\($0) " } ?? "") + "at \(time)" }
     let limitHint = "See the details on claude.ai"
-    let limitsSignedOut = "Usage limits: sign in to Claude Code"
     let limitsSignedOutHint = "Bip asks Claude Code for them (/usage), and never sees your login. The Claude app keeps its own to itself: to see them here, sign in to Claude Code once in a terminal (claude auth login), then open this menu again."
     func cost(_ amount: String) -> String { "Cost noted by Claude Code: \(amount) (at API prices: nothing more to pay with a subscription)" }
-    let appearance = "Appearance"
     let size = "Size"
     let sizes = ["Small", "Medium", "Large", "Huge"]
-    let character = "Character"
     let style = "Style"
     func styleHint(_ name: String) -> String { "The Pixel style is for Bip only: \(name) is always in 3D." }
-    let behavior = "Behavior"
     let wander = "Wanders around the screen"
     let onTop = "Stays above windows"
     let dodge = "Moves aside when in the way"
@@ -36,12 +32,23 @@ struct English: Texts {
     let quietInFocus = "Silent during a Focus"
     let focusNotAllowed = "Allow me in Settings › Privacy & Security › Focus"
     let permissions = "Permissions"
-    let allowScreen = "See if I'm in the way: allow Botsitter…"
-    let allowSwipes = "Follow swipes live: allow Botsitter…"
     let settings = "Settings"
     let language = "Language"
-    func automatic(_ language: String) -> String { "Automatic (\(language))" }
     let launchAtLogin = "Open at login"
+    let settingsPages = ["Character", "His place", "Alerts", "Claude", "General"]
+    let corners = ["Top left", "Top right", "Bottom left", "Bottom right"]
+    let mapHint = "Click a corner: he leaps there, and it is his."
+    let mapRoaming = "He is roaming. Click a corner and he settles there."
+    let dodgeBlind = "It needs a permission: General › Permissions."
+    let onTopNote = "Otherwise he lives on the desktop, behind your windows."
+    let wanderNote = "Otherwise he stays in his corner."
+    let soundNote = "A permission, a question, a plan to approve."
+    let quietNote = "His card still opens, without a sound."
+    let talksNote = "His little words. Claude's cards stay."
+    let automaticShort = "Automatic"
+    let limitSessionShort = "5 h"
+    let limitWeekShort = "Week"
+    func askHim(_ name: String) -> String { "Ask \(name)" }
     func newBip(_ version: String) -> String { "Download Botsitter \(version)…" }
     func newBipHint(_ current: String) -> String { "A new version is out (you have \(current)). Opens its page on GitHub: download Botsitter.dmg, then open “Install Botsitter”. Your settings are kept." }
     let checkUpdates = "Check for updates"
@@ -53,6 +60,7 @@ struct English: Texts {
 
     // MARK: Status
     func portBusy(_ port: UInt16) -> String { "Claude Code: can't connect (port \(port) in use?)" }
+    let portBusyNote = "Another app is using it, maybe a second Botsitter. Quit it, then open Botsitter again."
     let noSession = "No Claude session"
     func sessions(_ n: Int) -> String { "\(n) Claude session\(n > 1 ? "s" : "")" }
     func workingSessions(_ working: Int, of total: Int) -> String {
@@ -64,7 +72,7 @@ struct English: Texts {
     // MARK: Claude Code connection
     let connectClaude = "Connect to Claude Code"
     let connectClaudeHint = "Installs Botsitter's hook and adds it to ~/.claude/settings.json (a copy of the file is kept next to it)"
-    let updateClaude = "Update the Claude Code connection"
+    let updateClaude = "Update the connection"
     func updateClaudeHint(events: [String], script: Bool) -> String {
         var parts: [String] = []
         if !events.isEmpty { parts.append("adds \(events.joined(separator: ", ")) to ~/.claude/settings.json") }
@@ -107,6 +115,13 @@ struct English: Texts {
     let allowButton = "Allow"
     let denyButton = "Deny"
     let foldCard = "Fold the card"
+    let otherAnswer = "Something else…"
+    let typeAnswer = "Type your answer, then Return"
+    let sendButton = "Send"
+    let nextButton = "Next"
+    let addButton = "Add"
+    let backButton = "Back"
+    func question(_ n: Int, of total: Int) -> String { "\(n) of \(total)" }
     func always(_ rules: String, session: Bool) -> String { "Always \(rules) · \(session ? "this session" : "this project")" }
     func openFolder(_ path: String) -> String { "Open \(path) · this session" }
     let deniedFromBip = "The user denied this from Botsitter."

@@ -123,6 +123,15 @@ story('question à choix'); c = Claude('question', [dict(tool='AskUserQuestion',
 if check('la carte arrive', bool(r := card(c))):
     check('les réponses sont sur la carte', len(r['options']) >= 3, r['options']); time.sleep(.8); click('option1', c); c.done(1); got = json.dumps(results.get('question', [])); check('Claude reçoit « Postgres »', 'Postgres' in got and 'SQLite' not in got)
 c.stop()
+story('plusieurs questions, plusieurs choix, tes propres mots')
+def asks(text, *labels, several=False): return dict(question=text, header='Essai', multiSelect=several, options=[dict(label=x, description='d ' + x) for x in labels])
+c = Claude('suite', [dict(tool='AskUserQuestion', input=dict(questions=[asks('Quels outils ?', 'Lint', 'Tests', 'Format', several=True), asks('Quelle base ?', 'SQLite', 'Postgres'), asks('Où ?', 'Vercel', 'OVH')]))])
+if check('la carte arrive', bool(r := card(c))):
+    ready = lambda step: until(lambda: (lambda r: r['etape'] == step and r['options_on'])(bip.row(c.sid)), 4)
+    check('la première question', ready('1 sur 3')); click('option0', c); click('option2', c); click('send', c); check('la deuxième', ready('‹ 2 sur 3')); click('other', c); until(lambda: bip.row(c.sid)['champ'], 3)
+    bip('type', c.sid, 'Plutôt « DuckDB »'); bip('type', c.sid, 'touche', 'retour'); check('la troisième', ready('‹ 3 sur 3')); check('rien n’est parti avant la fin', not results.get('suite')); click('option1', c); c.done(1)
+    R = results.get('suite', []); got = json.dumps(R, ensure_ascii=False); check('Claude reçoit les trois réponses', all(x in got for x in ('Lint, Format', 'Plutôt « DuckDB »', 'OVH')) and 'Tests' not in got and not R[0].get('is_error'), got[:400])
+c.stop()
 story('« +N » et clic droit'); bip.far()
 for i in range(6): hook(i, 'UserPromptSubmit', prompt='a')
 until(lambda: bip('rows')['plus'], 5)

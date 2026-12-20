@@ -52,8 +52,8 @@ bip.ready(sid(2)); check('clic sur « Refuser »', bip('click', 'deny', sid(2)) 
 for i in (2, 3): hook(i, 'SessionEnd', reason='other')
 
 story('autre chose demandé en route'); hook(1, 'SessionEnd', reason='other'); until(lambda: not bip('rows')['ordre'], 5)
-den = here(); call(at(.5, .5)); bip('tile', 1); check('« Danse » : de retour dans son coin, il danse', bool(until(lambda: info()['act'] == 'dance' and gap(here(), den) < 2, 3)), info()['act'])
+den = here(); call(at(.5, .5)); bip('pill', 0, 'Danse'); check('« Danse » : de retour dans son coin, il danse', bool(until(lambda: info()['act'] == 'dance' and gap(here(), den) < 2, 3)), info()['act'])
 
-story('il se balade'); bip('item', "Se balade sur l'écran"); p = at(.5, .6); call(p); check('appelé, il vient aussi', under(p))
+story('il se balade'); bip('switch', "Se balade sur l'écran"); p = at(.5, .6); call(p); check('appelé, il vient aussi', under(p))
 spot = here(); r = bip('pet'); check('un clic : caressé sur place', r == 'ok' and travel(bip('track', .8)) < 1 and gap(here(), spot) < 1, r)
 finish(bip)

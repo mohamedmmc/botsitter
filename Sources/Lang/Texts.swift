@@ -38,10 +38,15 @@ enum Language: String, CaseIterable {
         }
     }
 
-    static var current: Language { choice ?? system }
+    static var current: Language { previewed ?? choice ?? system }
+    private static var previewed: Language?
 
     /// For off-screen previews: speak this language now, without saving it as the user's pick.
-    static func preview(_ l: Language) { txt = l.texts }
+    /// Dates and numbers follow. Nil: back to theirs.
+    static func preview(_ l: Language?) {
+        previewed = l
+        txt = current.texts
+    }
 }
 
 /// What Bip says and shows right now, in the chosen language.
@@ -74,16 +79,12 @@ protocol Texts {
     func limitWeek(_ model: String) -> String
     func limitResets(_ time: String, day: String?) -> String
     var limitHint: String { get }
-    var limitsSignedOut: String { get }      // Settings: Claude Code has none to tell, and why
     var limitsSignedOutHint: String { get }
     func cost(_ amount: String) -> String    // and what Claude Code says it cost, "$12.58"
-    var appearance: String { get }
     var size: String { get }
     var sizes: [String] { get }              // small, medium, large, huge
-    var character: String { get }
     var style: String { get }
     func styleHint(_ name: String) -> String // tooltip of the style when it can't be chosen: the others are only in 3D
-    var behavior: String { get }
     var wander: String { get }
     var onTop: String { get }
     var dodge: String { get }
@@ -92,12 +93,23 @@ protocol Texts {
     var quietInFocus: String { get }
     var focusNotAllowed: String { get }
     var permissions: String { get }
-    var allowScreen: String { get }
-    var allowSwipes: String { get }
     var settings: String { get }
     var language: String { get }
-    func automatic(_ language: String) -> String
     var launchAtLogin: String { get }
+    var settingsPages: [String] { get }          // his settings window's pages: character, place, alerts, Claude, general
+    var corners: [String] { get }          // top left, top right, bottom left, bottom right
+    var mapHint: String { get }          // under his screen in small
+    var mapRoaming: String { get }          // the same while he roams
+    var dodgeBlind: String { get }          // under that switch, without the permission it needs
+    var onTopNote: String { get }
+    var wanderNote: String { get }
+    var soundNote: String { get }
+    var quietNote: String { get }
+    var talksNote: String { get }
+    var automaticShort: String { get }          // language: the one macOS asks for
+    var limitSessionShort: String { get }          // menu: the 5-hour limit, on one line with the week
+    var limitWeekShort: String { get }             // and with a model's own limit too
+    func askHim(_ name: String) -> String    // above Dance, Code, Talk
     func newBip(_ version: String) -> String         // menu: a newer Bip can be downloaded
     func newBipHint(_ current: String) -> String
     var checkUpdates: String { get }
@@ -109,6 +121,7 @@ protocol Texts {
 
     // MARK: Status (menu header, menu bar tooltip)
     func portBusy(_ port: UInt16) -> String
+    var portBusyNote: String { get }         // what to do about it
     var noSession: String { get }
     func sessions(_ n: Int) -> String        // "2 Claude sessions"
     func workingSessions(_ working: Int, of total: Int) -> String   // after "Claude is working": "3 sessions", "1 of 3 sessions"
@@ -147,6 +160,13 @@ protocol Texts {
     var allowButton: String { get }          // the card's buttons, when Claude asks for permission
     var denyButton: String { get }
     var foldCard: String { get }             // the card's "–", for VoiceOver
+    var otherAnswer: String { get }          // last choice under Claude's question: your own words
+    var typeAnswer: String { get }           // in the empty field, where you type them
+    var sendButton: String { get }           // your answers go to Claude
+    var nextButton: String { get }           // to Claude's next question
+    var addButton: String { get }            // your own words, added to the boxes you ticked
+    var backButton: String { get }
+    func question(_ n: Int, of total: Int) -> String        // which of Claude's questions the card is at
     func always(_ rules: String, session: Bool) -> String   // third button: the exact rule, and until when
     func openFolder(_ path: String) -> String               // same button: a folder Claude may then change, until the session ends
     var deniedFromBip: String { get }        // told to Claude when you click Deny

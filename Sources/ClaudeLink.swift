@@ -130,16 +130,12 @@ final class PermissionAsk {
         }
     }
 
-    /// The option you picked for Claude's question (AskUserQuestion), as the hooks reference documents it:
-    /// allowed, with the question's own input plus `answers` (question → label of the option).
-    func answer(question: String, choice: String) {
-        send(Self.choiceDecision(input: event.toolInput, question: question, choice: choice))
-    }
-
-    static func choiceDecision(input: [String: Any], question: String, choice: String) -> [String: Any] {
-        var updated = input
-        updated["answers"] = [question: choice]
-        return ["behavior": "allow", "updatedInput": updated]
+    /// Your answers to Claude's questions (AskUserQuestion), as the hooks reference documents it: allowed, with the
+    /// questions' own input plus `answers` (question → label of the option, several joined by ", ", or your own words).
+    func answer(_ answers: [String: String]) {
+        var updated = event.toolInput
+        updated["answers"] = answers
+        send(["behavior": "allow", "updatedInput": updated])
     }
 
     private func send(_ decision: [String: Any]) {
@@ -733,9 +729,9 @@ final class ClaudeLink {
                      "question": s.question ?? "", "summary": s.summary ?? "",
                      "erreur": s.failure ?? "", "sous_agents": s.agents.count, "taches_en_fond": s.background,
                      "compacte": s.compactingSince != nil, "vue": s.seenFrom != nil, "demandes": s.asks.count,
-                     "choix": s.asks.first.flatMap { Self.choices(tool: $0.event.toolName, input: $0.event.toolInput)?.labels } ?? [],
+                     "questions": (models[s.id]?.questions ?? []).map { ["texte": $0.text, "choix": $0.options, "plusieurs": $0.several] as [String: Any] },
                      // What its card shows on hover: the card itself, each option's button.
-                     "survol": models[s.id]?.detail ?? "", "survol_choix": models[s.id]?.optionNotes ?? []]
+                     "survol": models[s.id]?.detail ?? "", "survol_choix": models[s.id]?.questions.map(\.notes) ?? []]
                 },
                 "bubbles": self.bubbleModels.map { "\($0.state) · \($0.title) · \($0.line)" },
                 "rendu": (self.bot.renderStats as [String: Any]).merging(["ecran_vu": self.bot.unseenState,
@@ -770,7 +766,7 @@ final class ClaudeLink {
             default: break
             }
         }
-        BubbleStack.onChoose = { [weak self] id, ask, option in self?.choose(sessionID: id, ask: ask, option: option) }
+        BubbleStack.onReply = { [weak self] id, ask, replies in self?.reply(sessionID: id, ask: ask, replies) }
         BubbleStack.onAlways = { [weak self] id, ask in self?.always(sessionID: id, ask: ask) }
         bot.claudeAwayNote = { [weak self] _ in self?.awayNote() }
         _ = BipKey.value      // the hook needs it before its first request
@@ -1349,12 +1345,11 @@ final class ClaudeLink {
                 let held = s.state == .waiting && ask == nil && s.inputWait == nil ? s.awaited.last : nil
                 let tool = ask?.event.toolName ?? held?.tool
                 let input = ask?.event.toolInput ?? held?.input ?? [:]
-                let choices = ask == nil ? nil : Self.choices(tool: tool, input: input)
                 let texts = ask?.texts ?? held?.texts ?? CardTexts()
+                let questions = ask == nil || tool != "AskUserQuestion" ? [] : texts("questions") { Self.questions(tool: tool, input: input) ?? [] }
                 return BubbleModel(id: s.id, title: n.title, subtitle: n.subtitle, state: state, line: Self.line(s),
                                    since: s.compactingSince ?? s.workStart, ask: ask?.id,
-                                   options: choices?.labels ?? [],
-                                   optionNotes: choices == nil ? [] : texts("options") { Self.optionNotes(input) },
+                                   questions: questions,
                                    detail: tool == nil ? nil : texts("détail") { Self.fullText(tool: tool, input: input, buttons: ask != nil) },
                                    detailIsCode: tool.map { $0 != "ExitPlanMode" && $0 != "AskUserQuestion" } ?? false,
                                    agents: s.state == .working ? s.agents.count : 0,
@@ -1375,7 +1370,7 @@ final class ClaudeLink {
     // MARK: - Permission requests answered on the card
 
     /// Tools whose "permission" is really a question for you (answers to pick, a plan to read): Claude keeps
-    /// them, except a single question with a few plain options, which the card can answer.
+    /// them, except the questions the card can ask in full (see `questions`).
     static let answeredInClaudeOnly: Set<String> = ["AskUserQuestion", "ExitPlanMode"]
     static let maxAsks = 8
 
@@ -1388,7 +1383,7 @@ final class ClaudeLink {
         }
         let replaced = supersede(s, call, byRequest: true)
         waitOn(s, call)          // Claude asks it now, on the card or only in Claude
-        guard !Self.answeredInClaudeOnly.contains(tool) || Self.choices(tool: tool, input: a.event.toolInput) != nil,
+        guard !Self.answeredInClaudeOnly.contains(tool) || Self.questions(tool: tool, input: a.event.toolInput) != nil,
               sessions.values.reduce(0, { $0 + $1.asks.count }) < Self.maxAsks else { return a.pass() }
         let first = s.state != .waiting || replaced
         s.asks.append(a)
@@ -1493,7 +1488,7 @@ final class ClaudeLink {
     /// A click on Allow or Deny.
     func answer(sessionID: String, ask id: UUID, allow: Bool) {
         guard let s = sessions[sessionID], let a = s.asks.first(where: { $0.id == id }),
-              a.event.toolName != "AskUserQuestion" else { return }      // a question is answered by its options only
+              a.event.toolName != "AskUserQuestion" else { return }      // a question is answered by `reply` only
         settle(s, a) { a.answer(allow: allow) }
     }
 
@@ -1503,11 +1498,24 @@ final class ClaudeLink {
         settle(s, a) { a.answerAlways() }
     }
 
-    /// A click on one of the options of Claude's question. The options are read again from the request itself.
-    func choose(sessionID: String, ask id: UUID, option: Int) {
+    /// Your answers to Claude's questions, all of them at once. The questions and their options are read again from the
+    /// request itself.
+    func reply(sessionID: String, ask id: UUID, _ replies: [CardReply]) {
         guard let s = sessions[sessionID], let a = s.asks.first(where: { $0.id == id }),
-              let c = Self.choices(tool: a.event.toolName, input: a.event.toolInput), c.labels.indices.contains(option) else { return }
-        settle(s, a) { a.answer(question: c.question, choice: c.labels[option]) }
+              let qs = Self.questions(tool: a.event.toolName, input: a.event.toolInput), let answers = Self.answers(to: qs, replies) else { return }
+        settle(s, a) { a.answer(answers) }
+    }
+
+    /// What Claude is told, per question; nil (nothing is sent) unless each one has its answer: one option or your own
+    /// words, or for a question that takes several, at least one of them.
+    static func answers(to questions: [CardQuestion], _ replies: [CardReply]) -> [String: String]? {
+        guard replies.count == questions.count else { return nil }
+        var out: [String: String] = [:]
+        for (q, r) in zip(questions, replies) {
+            guard r.answers(q) else { return nil }
+            out[q.text] = (r.picked.sorted().map { q.options[$0] } + (r.words.isEmpty ? [] : [r.words])).joined(separator: ", ")
+        }
+        return out
     }
 
     private func settle(_ s: ClaudeSession, _ a: PermissionAsk, _ reply: () -> Void) {
@@ -1531,18 +1539,22 @@ final class ClaudeLink {
         s.asks.removeAll()
     }
 
-    /// One question, single choice, 2 to 4 options with distinct labels: answerable from the card.
-    /// Anything else (several questions, several answers, free text only) stays Claude's to ask.
-    static func choices(tool: String?, input: [String: Any]) -> (question: String, labels: [String])? {
+    /// Claude's questions, one to four of them, each with 2 to 4 options, as Claude Code asks them: answerable from the
+    /// card. Anything else (two questions or two options with the same words: one answer could pass for the other's)
+    /// stays Claude's to ask.
+    static func questions(tool: String?, input: [String: Any]) -> [CardQuestion]? {
         guard tool == "AskUserQuestion", input["answers"] == nil,
-              let qs = input["questions"] as? [[String: Any]], qs.count == 1,
-              let q = qs[0]["question"] as? String, !q.trimmingCharacters(in: .whitespaces).isEmpty,
-              (qs[0]["multiSelect"] as? Bool) != true,
-              let options = qs[0]["options"] as? [[String: Any]], (2...4).contains(options.count) else { return nil }
-        let labels = options.compactMap { $0["label"] as? String }
-        guard labels.count == options.count, labels.allSatisfy({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
-              Set(labels).count == labels.count else { return nil }
-        return (q, labels)
+              let qs = input["questions"] as? [[String: Any]], (1...4).contains(qs.count) else { return nil }
+        func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let out = qs.compactMap { q -> CardQuestion? in
+            guard let text = q["question"] as? String, !blank(text),
+                  let options = q["options"] as? [[String: Any]], (2...SessionBubble.maxOptions).contains(options.count) else { return nil }
+            let labels = options.compactMap { $0["label"] as? String }
+            guard labels.count == options.count, !labels.contains(where: blank), Set(labels).count == labels.count else { return nil }
+            let notes = options.map { ($0["description"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+            return CardQuestion(text: text, options: labels, notes: notes, several: q["multiSelect"] as? Bool == true)
+        }
+        return out.count == qs.count && Set(out.map(\.text)).count == out.count ? out : nil
     }
 
     /// What a session is doing, in a few words: its question, its summary, or its current action.
@@ -1965,8 +1977,8 @@ final class ClaudeLink {
         return line.count > 240 ? String(line.prefix(239)) + "…" : line
     }
 
-    /// Claude's questions and their options, one per line, for a card without buttons for them (several
-    /// questions, several answers, or no hook to answer through). A lone question is already the card's line:
+    /// Claude's questions and their options, one per line, for a card without buttons for them (no hook to answer
+    /// through, or not as `questions` wants them). A lone question is already the card's line:
     /// only its options follow. Nil without any option.
     static func questionList(_ input: [String: Any]) -> String? {
         guard let qs = input["questions"] as? [[String: Any]], !qs.isEmpty else { return nil }
@@ -1987,12 +1999,6 @@ final class ClaudeLink {
             }
         }
         return anyOption ? out.joined(separator: "\n") : nil
-    }
-
-    /// What each option of a question means (its description, "" if none), in the order of its buttons.
-    static func optionNotes(_ input: [String: Any]) -> [String] {
-        let options = (input["questions"] as? [[String: Any]])?.first?["options"] as? [[String: Any]] ?? []
-        return options.map { ($0["description"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 
     /// Lines an edit adds and removes: Edit (old_string → new_string), MultiEdit (each of its edits), Write (content).

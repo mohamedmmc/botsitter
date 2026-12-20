@@ -59,6 +59,11 @@ extension SessionBubble {
         case "allow": b = allowButton
         case "deny": b = denyButton
         case "always": b = alwaysButton
+        case "other": b = otherButton
+        case "send": b = sendButton
+        case "back": b = backButton
+        case "step": return stepField.isHidden ? nil : (content, stepField.frame)
+        case "gap": return (content, NSRect(x: 14, y: buttonsY(height: bounds.height) + 24, width: 252, height: 6))     // entre deux boutons
         case "fold": return mode == .card ? (content, foldMark.frame) : nil
         case "card": return (self, mode == .orb ? bounds : NSRect(x: 14, y: bounds.maxY - 24, width: 60, height: 14))
         default: b = n.hasPrefix("option") ? optionButtons[Int(n.dropFirst(6))!] : nil
@@ -69,9 +74,42 @@ extension SessionBubble {
     var tInfo: [String: Any] {
         ["mode": "\(mode)", "titre": titleField.stringValue, "corps": bodyField.stringValue,
          "allow": allowButton.isHidden ? "" : allowButton.title, "allow_on": allowButton.isEnabled && !allowButton.isHidden,
-         "always": alwaysButton.isHidden ? "" : alwaysButton.title, "options": optionButtons.filter { !$0.isHidden }.map(\.title)]
+         "always": alwaysButton.isHidden ? "" : alwaysButton.title, "options": optionButtons.filter { !$0.isHidden }.map(\.title),
+         "options_on": optionButtons.contains { !$0.isHidden && $0.isEnabled }, "prises": form.map { $0.replies[$0.step].picked.sorted() } ?? [],
+         "autre": otherButton.isHidden ? "" : otherButton.title, "envoyer": sendButton.isHidden ? "" : sendButton.title, "envoyer_on": sendButton.isEnabled,
+         "etape": stepField.isHidden ? "" : stepField.stringValue, "note": detailField.isHidden ? "" : detailField.stringValue,
+         "place": tPlace(frame, superview), "champ": field.map { [$0.frame.minX, $0.frame.minY, $0.frame.maxX, $0.frame.maxY].map(Double.init) } ?? [],
+         "ecrit": field?.tText.string ?? "", "clavier": field?.isKeyWindow ?? false]
+    }
+    var tField: AnswerField? { field }
+    private func tPlace(_ r: NSRect, _ v: NSView?) -> [Double] {
+        guard let v, let w = v.window else { return [] }
+        let f = w.convertToScreen(v.convert(r, to: nil))
+        return [f.minX, f.minY, f.maxX, f.maxY].map(Double.init)
     }
 }
+
+//// CardReply.swift
+extension AnswerField { var tText: NSTextView { text } }
+
+//// Settings.swift
+extension SettingsWindow {
+    /// La page `n` de ses réglages, ouverte pour de vrai (hors de l'écran, voir preparer.py).
+    static func tOpen(_ n: Int, _ app: AppDelegate) -> SettingsWindow { show(Page(rawValue: n)!, for: app); return shown! }
+    private static func all(_ v: NSView) -> [NSView] { v.subviews.flatMap { [$0] + all($0) } }
+    var tViews: [NSView] { Self.all(root) }
+    var tRows: [SettingsRow] { tViews.compactMap { $0 as? SettingsRow } }
+    var tHeroes: [SettingsButton] { panel.subviews.first { $0.subviews.first is SettingsButton && !($0 is SettingsMap) }?.subviews.compactMap { $0 as? SettingsButton } ?? [] }
+    var tCorners: [SettingsButton] { tViews.compactMap { $0 as? SettingsMap }.first?.subviews.compactMap { $0 as? SettingsButton } ?? [] }
+    var tWindow: NSWindow { window }
+    var tInfo: [String: Any] {
+        let words = Self.all(panel).compactMap { ($0 as? NSTextField)?.stringValue }, low = panel.subviews.map(\.frame.maxY).max() ?? 0
+        return ["page": page.title, "mots": words, "boutons": tViews.compactMap { ($0 as? SetupPill)?.title }, "visible": window.isVisible,
+                "deborde": Double(max(0, low - panel.bounds.height)), "3d": tViews.contains { $0 is SetupLiveBip },
+                "interrupteurs": Dictionary(tRows.compactMap { r in (r.control as? SettingsSwitch).map { (r.title, ["on": $0.state == .on, "actif": $0.isEnabled]) } }) { a, _ in a }]
+    }
+}
+extension SettingsRow { var tNote: String { subviews.compactMap { ($0 as? NSTextField)?.stringValue }.dropFirst().first ?? "" } }
 
 //// VideoWatch.swift
 extension VideoWatch { func tSet(_ on: Bool) { set(on, essai: true) } }

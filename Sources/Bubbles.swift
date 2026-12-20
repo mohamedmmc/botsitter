@@ -10,8 +10,7 @@ struct BubbleModel: Equatable {
     var line: String        // current activity, question, summary, or what went wrong
     var since: Date         // when this round of work started
     var ask: UUID? = nil    // a permission request you can answer right here (Allow / Deny)
-    var options: [String] = []   // Claude's question: its options, one button each, instead of Allow / Deny
-    var optionNotes: [String] = []   // what each option means (its description), shown while you hover its button
+    var questions: [CardQuestion] = []   // Claude's questions, asked one after the other, instead of Allow / Deny
     var detail: String? = nil    // shown while you hover the card: a long command, the plan, the questions and their options
     var detailIsCode = false     // the detail is code, already cut into rows (`ClaudeLink.codeExcerpt`): monospaced
     var agents = 0               // subagents at work, shown while you hover the bubble
@@ -271,8 +270,9 @@ final class MorePill: SpeechPill {
 /// The height texts take on a card, each measured once: a card open in a top corner asks for its request's on
 /// every tick (see `SessionBubble.guardButtons`).
 enum TextHeight {
-    /// The request or the summary, 3 lines at most; a detail, 14 at most; code, already cut into rows.
-    enum Kind { case body, detail, code }
+    /// The request or the summary, 3 lines at most; Claude's question, 8 (you can't answer half of one); a detail, 14;
+    /// code, already cut into rows.
+    enum Kind { case body, question, detail, code }
     private struct Key: Hashable { let kind: Kind, text: String }
     private static var known: [Key: CGFloat] = [:]
     private(set) static var measured = 0
@@ -282,22 +282,22 @@ enum TextHeight {
         if let h = known[key] { return h }
         if known.count >= 64 { known.removeAll() }
         measured += 1
-        let f = kind == .body ? body : kind == .detail ? detail : code
+        let f = kind == .body ? body : kind == .question ? question : kind == .detail ? detail : code
         f.stringValue = text
         let h = ceil(f.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: SessionBubble.cardWidth - 28,
-                                                        height: kind == .body ? 200 : 480)).height ?? 16)
+                                                        height: kind == .body || kind == .question ? 200 : 480)).height ?? 16)
         known[key] = h
         return h
     }
 
-    private static let body = style(field(), .body), detail = style(field(), .detail), code = style(field(), .code)
+    private static let body = style(field(), .body), question = style(field(), .question), detail = style(field(), .detail), code = style(field(), .code)
     private static func field() -> NSTextField { NSTextField(wrappingLabelWithString: "") }
 
     /// How a card's field is set for that kind of text: the one measured and the one shown are set alike.
     @discardableResult
     static func style(_ f: NSTextField, _ kind: Kind) -> NSTextField {
-        f.font = kind == .body ? .systemFont(ofSize: 12) : kind == .code ? SessionBubble.codeFont : .systemFont(ofSize: 11)
-        f.maximumNumberOfLines = kind == .body ? 3 : kind == .code ? 0 : 14     // code comes bounded (its end always shows)
+        f.font = kind == .body || kind == .question ? .systemFont(ofSize: 12) : kind == .code ? SessionBubble.codeFont : .systemFont(ofSize: 11)
+        f.maximumNumberOfLines = kind == .body ? 3 : kind == .question ? 8 : kind == .code ? 0 : 14     // code comes bounded (its end always shows)
         f.lineBreakMode = kind == .code ? .byCharWrapping : .byWordWrapping
         f.cell?.truncatesLastVisibleLine = true
         return f
@@ -325,17 +325,33 @@ final class SessionBubble: GlassPill {
     private let allowButton = CardButton(title: "", target: nil, action: nil)
     private let denyButton = CardButton(title: "", target: nil, action: nil)
     private let alwaysButton = CardButton(title: "", target: nil, action: nil)
-    private let optionButtons = (0..<4).map { _ in CardButton(title: "", target: nil, action: nil) }
+    static let maxOptions = 4
+    private let optionButtons = (0..<maxOptions).map { _ in CardButton(title: "", target: nil, action: nil) }
+    /// Under the options: your own words; then what moves on to the next question, or sends it all. While you type, the
+    /// field takes the place of the options, with `backButton` and `sendButton` under it: nothing else moves.
+    private let otherButton = CardButton(title: "", target: nil, action: nil)
+    private let sendButton = CardButton(title: "", target: nil, action: nil)
+    private let backButton = CardButton(title: "", target: nil, action: nil)
+    /// "‹ 2 of 3", at the bottom right: past the first question, a click on it goes back to the one before.
+    private let stepField = NSTextField(labelWithString: "")
+    private var form: CardForm?
+    private var field: AnswerField?
+    /// What the card shows of each option under the pointer: its description, after its whole name if its button cuts it.
+    private var notes: [String] = []
+    private struct OptionLook: Equatable { let title: String, box: Bool, picked: Bool }
+    private var shownOptions: [Int: OptionLook] = [:]      // by button: -1 for `otherButton`
     /// "–", at the card's top right: puts it away (see `BubbleStack.putAway`).
     private let foldMark = NSImageView()
-    private var foldPressed = false
+    private var pressed = Zone.card
     private var armedAsk: UUID?
+    private var armed = false
     private var answeredAsk: UUID?       // clicked: its buttons never come back on
     private var armToken = 0
     private var armedAt: NSRect?         // where the buttons were on screen when they were last armed
     private var shownMinutes = -1
     private var shownState: BubbleModel.State?    // the state its tint and icon show
     private var shownTitle: NSAttributedString?   // what its title says (capsule line or card title)
+    private var bodyKind = TextHeight.Kind.body   // the body field is set for a request, or for a question
     private var detailCode = false                // the detail field is set for a command (monospaced)
     /// It finished, or stopped on an error, with more to say than a capsule holds: it opens into a note.
     private(set) var wordy = false
@@ -344,8 +360,14 @@ final class SessionBubble: GlassPill {
     var onFold: ((String) -> Void)?
     /// Session, request, allowed?
     var onAnswer: ((String, UUID, Bool) -> Void)?
-    /// Session, request, option picked.
-    var onChoose: ((String, UUID, Int) -> Void)?
+    /// Session, request, an answer to each question.
+    var onReply: ((String, UUID, [CardReply]) -> Void)?
+    /// The card shows another question: it may be higher, or lower.
+    var onStep: ((String) -> Void)?
+    /// A click that answers, but not yet the last question.
+    var onTouch: (() -> Void)?
+    /// Return, in the field, sent the last answer: no click did.
+    var onTyped: (() -> Void)?
     /// Session, request: allowed, and its rule kept.
     var onAlways: ((String, UUID) -> Void)?
     /// The pointer is on the card: it shows its detail (the whole command, the plan, the questions).
@@ -398,21 +420,28 @@ final class SessionBubble: GlassPill {
         alwaysButton.target = self
         alwaysButton.action = #selector(alwaysClicked(_:))
         alwaysButton.isHidden = true
-        for (i, b) in optionButtons.enumerated() {
+        for (i, b) in (optionButtons + [otherButton, sendButton, backButton]).enumerated() {
             b.bezelStyle = .push
             b.controlSize = .regular
-            b.font = .systemFont(ofSize: 12)
+            b.font = b === sendButton ? .systemFont(ofSize: 12, weight: .semibold) : Self.optionFont
+            if b === sendButton { b.bezelColor = .controlAccentColor }
             b.tag = i
             (b.cell as? NSButtonCell)?.lineBreakMode = .byTruncatingTail
             b.target = self
-            b.action = #selector(optionClicked(_:))
+            b.action = b === otherButton ? #selector(otherClicked(_:)) : b === sendButton ? #selector(sendClicked(_:))
+                : b === backButton ? #selector(backClicked(_:)) : #selector(optionClicked(_:))
             b.isHidden = true
         }
-        for v in [icon, spinner, titleField, foldMark, bodyField, hintField, detailField, denyButton, allowButton, alwaysButton] + optionButtons as [NSView] {
+        stepField.font = hintField.font
+        stepField.textColor = .secondaryLabelColor
+        stepField.alignment = .right
+        stepField.isHidden = true
+        for v in [icon, spinner, titleField, foldMark, bodyField, hintField, stepField, detailField] + answerButtons as [NSView] {
             content.addSubview(v)
         }
         isHidden = true             // until it has its place
         wordy = Self.overflows(m)
+        renewForm()
         refresh()
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -427,8 +456,124 @@ final class SessionBubble: GlassPill {
         }
         guard m != old else { return false }
         wordy = Self.overflows(m)
+        renewForm()
         refresh()
         return mode != .orb
+    }
+
+    // MARK: Claude's questions
+
+    private var question: CardQuestion? { form.flatMap { model.questions.indices.contains($0.step) ? model.questions[$0.step] : nil } }
+    private var atLast: Bool { form.map { $0.step + 1 >= model.questions.count } ?? true }
+    private var typing: Bool { form?.typing == true }
+    /// What the card asks: Claude's question of the moment, or the request.
+    private var cardText: String { question?.text ?? model.line }
+
+    /// Questions just asked: you start at the first one.
+    private func renewForm() {
+        if let f = form, f.ask == model.ask, f.replies.count == model.questions.count { return }
+        form = model.questions.isEmpty ? nil : model.ask.map { CardForm($0, model.questions.count) }
+        readNotes()
+    }
+
+    private static let optionFont = NSFont.systemFont(ofSize: 12)
+    private func readNotes() {
+        guard let q = question else { notes = []; return }
+        let room = Self.cardWidth - 28 - (q.several ? 46 : 24)
+        notes = zip(q.options, q.notes).map { label, note in
+            [Self.width(label, Self.optionFont) > room ? label : "", note].filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+    }
+
+    /// The question is answered: the next one, or all the answers go to Claude.
+    private func moveOn() {
+        guard let f = form, let q = question, f.replies[f.step].answers(q) else { return }
+        guard atLast else { go(to: f.step + 1); return }
+        form?.typing = false
+        answeredAsk = f.ask
+        enableButtons()
+        refresh(relayout: true)
+        onReply?(model.id, f.ask, f.replies)
+    }
+
+    private func go(to step: Int) {
+        form?.step = step
+        form?.typing = false
+        readNotes()
+        changedForm()
+        onStep?(model.id)
+    }
+
+    /// Other buttons, or the same ones for something else: they wait, as for a new request.
+    private func changedForm() {
+        onTouch?()
+        rearm()
+        refresh(relayout: true)
+    }
+
+    /// Your own words, from the field: the answer itself, or one more of them.
+    private func keepWords() {
+        guard let f = form, f.typing, f.ask != answeredAsk, let q = question else { return }
+        let words = CardReply(typed: f.drafts[f.step] ?? f.replies[f.step].typed).words
+        guard !words.isEmpty || (q.several && !f.replies[f.step].typed.isEmpty) else { return }
+        form?.drafts[f.step] = nil
+        if q.several {
+            form?.replies[f.step].typed = words
+            stopTyping()
+        } else {
+            form?.replies[f.step] = CardReply(typed: words)
+            moveOn()
+        }
+    }
+
+    /// Back to the options; what you typed stays there for when you come back.
+    func stopTyping() {
+        guard typing else { return }
+        form?.typing = false
+        changedForm()
+    }
+
+    private func closeField() {
+        guard let f = field else { return }
+        field = nil
+        AnswerField.onWindow?(f, false)
+        f.orderOut(nil)
+        DispatchQueue.main.async { _ = f }      // closed by one of its own keys: kept until it is done with it
+    }
+
+    /// While you type, the field is over the card, wherever Bip takes it. Out of sight, it closes: it only ever opens,
+    /// and takes the keyboard, on your click.
+    func followField() {
+        guard typing else { return }
+        guard mode == .card, let w = window, let column = superview, w.isVisible, w.alphaValue > 0.5,
+              !isHiddenOrHasHiddenAncestor, column.alphaValue > 0.5 else { stopTyping(); return }
+        let r = w.convertToScreen(column.convert(NSRect(x: frame.minX + 14, y: frame.minY + buttonsY(height: frame.height) + 30,
+                                                        width: frame.width - 28, height: buttonsHeight - 36), to: nil))
+        if let f = field {
+            if f.frame != r { f.setFrame(r, display: true) }
+            return
+        }
+        guard let form else { return }
+        let f = AnswerField(over: w, form.drafts[form.step] ?? form.replies[form.step].typed)
+        f.onChange = { [weak self] s in
+            guard let self, let step = self.form?.step else { return }
+            self.form?.drafts[step] = s
+            self.enableButtons()
+        }
+        f.onSend = { [weak self] in
+            guard let self, let ask = self.form?.ask else { return }
+            self.keepWords()
+            if self.answeredAsk == ask { self.onTyped?() }
+        }
+        f.onBack = { [weak self] in self?.stopTyping() }
+        f.onTouch = { [weak self] in self?.onTouch?() }
+        field = f
+        f.open(r)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { closeField() }
     }
 
     /// The language changed: Bip's words on it (buttons, durations, "needs you") are written again. Its
@@ -469,21 +614,21 @@ final class SessionBubble: GlassPill {
             return 12 + 16 + 4 + bodyHeight + 12
         case .card:
             let more = extra(l).map { TextHeight.of($0.text, $0.code ? .code : .detail) + 8 } ?? 0
-            return Self.restingCardHeight(model) + more
+            return restingHeight + more
         }
     }
 
-    /// The height of the card `m` opens into, not hovered (title, request on 3 lines at most, a row per button,
-    /// the link).
-    static func restingCardHeight(_ m: BubbleModel) -> CGFloat {
-        let buttons = CGFloat(buttonRows(m)) * (24 + 6)
-        return 12 + 16 + 6 + TextHeight.of(m.line, .body) + 8 + buttons + 14 + 11
-    }
+    /// The height of its card, not hovered (title, request on 3 lines at most, a row per button, the link).
+    var restingHeight: CGFloat { 12 + 16 + 6 + bodyHeight + 8 + CGFloat(buttonRows) * (24 + 6) + 14 + 11 }
 
-    /// Rows of buttons: one per option of a question; else "Always allow" if offered, above Deny and Allow.
-    private static func buttonRows(_ m: BubbleModel) -> Int {
-        m.ask == nil ? 0 : !m.options.isEmpty ? m.options.count : m.always != nil ? 2 : 1
+    /// Rows of buttons. A question: one per option, then your own words, then "Send" if it takes several answers. Else
+    /// "Always allow" if offered, above Deny and Allow.
+    private var buttonRows: Int {
+        guard model.ask != nil else { return 0 }
+        guard let q = question else { return model.always != nil ? 2 : 1 }
+        return q.options.count + Self.rowsUnder(q)
     }
+    private static func rowsUnder(_ q: CardQuestion) -> Int { q.several ? 2 : 1 }
 
     private static let alwaysFont = NSFont.systemFont(ofSize: 11)
     /// The "Always allow" button's title, with its whole rule and where it is kept; nil (no button) when that
@@ -503,8 +648,8 @@ final class SessionBubble: GlassPill {
     private var extra: (text: String, place: ExtraPlace, code: Bool)? { extra(look) }
     private func extra(_ l: Look) -> (text: String, place: ExtraPlace, code: Bool)? {
         guard l.mode == .card else { return nil }
-        if let i = l.option, model.optionNotes.indices.contains(i), !model.optionNotes[i].isEmpty {
-            return (model.optionNotes[i], growsDown ? .below : .above, false)
+        if let i = l.option, !typing, notes.indices.contains(i), !notes[i].isEmpty {
+            return (notes[i], growsDown ? .below : .above, false)
         }
         guard l.expanded, let d = model.detail else { return nil }
         // With buttons, a column running up shows it between the request and the buttons (the card grows up
@@ -513,7 +658,7 @@ final class SessionBubble: GlassPill {
     }
 
     /// The height the request's text takes above the buttons (3 lines at most).
-    private var bodyHeight: CGFloat { TextHeight.of(model.line, .body) }
+    private var bodyHeight: CGFloat { TextHeight.of(cardText, question == nil ? .body : .question) }
 
     /// The room the detail field takes, gap included, just above the buttons or under them (0 elsewhere). Code
     /// comes already bounded (20 rows: `ClaudeLink.codeExcerpt`), a plan 14 lines: the room never cuts it.
@@ -539,13 +684,12 @@ final class SessionBubble: GlassPill {
     /// description. Worked out from the card's frame the way its buttons are laid out, which the description
     /// it brings up never changes.
     func noteOption(at p: NSPoint) -> Int? {
-        let n = model.options.count
-        guard mode == .card, model.ask != nil, n > 0, frame.width > Self.cardWidth * 0.8,
+        guard mode == .card, let q = question, !typing, frame.width > Self.cardWidth * 0.8,
               p.x >= frame.minX + 14, p.x <= frame.maxX - 14 else { return nil }
-        let k = Int(floor((p.y - frame.minY - buttonsY(height: frame.height) + 3) / 30))
+        let n = q.options.count, k = Int(floor((p.y - frame.minY - buttonsY(height: frame.height) + 3) / 30)) - Self.rowsUnder(q)
         guard (0..<n).contains(k) else { return nil }
         let i = n - 1 - k                    // the first option is on top
-        return model.optionNotes.indices.contains(i) && !model.optionNotes[i].isEmpty ? i : nil
+        return notes.indices.contains(i) && !notes[i].isEmpty ? i : nil
     }
 
     /// Red for a session that waits for you, as in the menu bar: orange means Claude works.
@@ -580,19 +724,35 @@ final class SessionBubble: GlassPill {
             Self.show(spinner, m.state == .working)
         }
         let answerable = mode == .card && m.ask != nil
-        let choosing = answerable && !m.options.isEmpty
+        if !answerable { form?.typing = false }
+        let q = answerable ? question : nil, choosing = q != nil
+        if !typing { closeField() }
         if Self.show(foldMark, mode == .card) { changed = true }
         if Self.show(allowButton, answerable && !choosing) { changed = true }
         if Self.show(denyButton, answerable && !choosing) { changed = true }
         if Self.show(alwaysButton, answerable && !choosing && m.always != nil) { changed = true }
         if let title = m.always, alwaysButton.title != title { alwaysButton.title = title; GlassTouches.text += 1 }
         for (i, b) in optionButtons.enumerated() {
-            let on = choosing && i < m.options.count
+            let on = !typing && i < q?.options.count ?? 0
             if Self.show(b, on) { changed = true }
-            if on, b.title != m.options[i] {
-                b.title = m.options[i]
+            if on, let q, let f = form {
+                dress(b, i, OptionLook(title: q.options[i], box: q.several, picked: f.replies[f.step].picked.contains(i)), "square")
+            }
+        }
+        if Self.show(otherButton, choosing && !typing) { changed = true }
+        if Self.show(sendButton, typing || q?.several == true) { changed = true }
+        if Self.show(backButton, typing) { changed = true }
+        if Self.show(stepField, choosing && m.questions.count > 1) { changed = true }
+        if let q, let f = form {
+            let words = f.replies[f.step].words.replacingOccurrences(of: "\n", with: " ")
+            dress(otherButton, -1, OptionLook(title: words.isEmpty ? txt.otherAnswer : words, box: q.several, picked: !words.isEmpty), "pencil")
+            let send = typing && q.several ? txt.addButton : atLast ? txt.sendButton : txt.nextButton
+            for (b, title) in [(sendButton, send), (backButton, txt.backButton)] where b.title != title {
+                b.title = title
                 GlassTouches.text += 1
             }
+            Self.setText(stepField, (f.step > 0 && !typing ? "‹ " : "") + txt.question(f.step + 1, of: m.questions.count))
+            enableButtons()
         }
         if answerable, armedAsk != m.ask {
             // A new request: the buttons wait a moment, so a click meant for something else can't answer it.
@@ -612,6 +772,12 @@ final class SessionBubble: GlassPill {
             changed = true
         }
         if Self.setText(detailField, field?.text ?? "") { changed = true }
+        let kind: TextHeight.Kind = q == nil ? .body : .question
+        if kind != bodyKind {
+            bodyKind = kind
+            TextHeight.style(bodyField, kind)
+            changed = true
+        }
         switch mode {
         case .card:
             for (b, title) in [(allowButton, txt.allowButton), (denyButton, txt.denyButton)] where b.title != title {
@@ -622,7 +788,7 @@ final class SessionBubble: GlassPill {
             // The session's name alone: cut short, "… needs you" lost the name's end and said nothing the
             // red "?" doesn't already say.
             setTitle(Self.nameText(m.title))
-            if Self.setText(bodyField, m.line) { changed = true }
+            if Self.setText(bodyField, cardText) { changed = true }
         case .note:
             setTitle(Self.nameText(m.title))
             if Self.setText(bodyField, m.line) { changed = true }
@@ -632,6 +798,22 @@ final class SessionBubble: GlassPill {
             break        // no text: its line is written when it opens into a capsule
         }
         if changed { needsLayout = true }
+    }
+
+    /// An option as its button shows it: a box to tick when the question takes several, else a tick on the one you had
+    /// picked, if you came back to it.
+    private func dress(_ b: NSButton, _ key: Int, _ look: OptionLook, _ empty: String) {
+        guard shownOptions[key] != look else { return }
+        shownOptions[key] = look
+        GlassTouches.text += 1
+        let sign = look.picked ? look.box ? "checkmark.square.fill" : "checkmark" : look.box || key < 0 ? empty : nil
+        b.title = look.title
+        b.image = sign.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+        b.contentTintColor = look.picked ? .controlAccentColor : nil
+        b.imagePosition = b.image == nil ? .noImage : .imageLeading
+        b.imageHugsTitle = true
+        b.alignment = look.box ? .left : .center
     }
 
     private func setIcon(_ name: String, _ color: NSColor) {
@@ -651,10 +833,26 @@ final class SessionBubble: GlassPill {
     private func rearm() {
         armToken += 1
         let token = armToken
-        for b in answerButtons { b.isEnabled = false }
+        armed = false
+        enableButtons()
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.armDelay) { [weak self] in
-            guard let self, self.armToken == token, let ask = self.armedAsk, ask != self.answeredAsk else { return }
-            for b in self.answerButtons { b.isEnabled = true }
+            guard let self, self.armToken == token, self.armedAsk != nil else { return }
+            self.armed = true
+            self.enableButtons()
+        }
+    }
+
+    /// Ready to be clicked: once armed, until the request is answered; "Send", only with something to send.
+    private func enableButtons() {
+        let on = armed && armedAsk != nil && armedAsk != answeredAsk
+        var something = false
+        if let f = form, let q = question {
+            let r = f.replies[f.step]
+            something = typing ? !CardReply(typed: f.drafts[f.step] ?? r.typed).words.isEmpty || (q.several && !r.typed.isEmpty) : r.answers(q)
+        }
+        for b in answerButtons {
+            let want = on && (b !== sendButton || something)
+            if b.isEnabled != want { b.isEnabled = want }
         }
     }
 
@@ -771,7 +969,9 @@ final class SessionBubble: GlassPill {
             let over = row - 6 + buttons + 8          // just above the top row of buttons (or where they would be)
             let bodyY = over + above
             bodyField.frame = NSRect(x: 14, y: bodyY, width: max(0, b.width - 28), height: max(0, top - 16 - 6 - bodyY))
-            hintField.frame = NSRect(x: 14, y: 11, width: max(0, b.width - 28), height: 14)
+            let steps: CGFloat = stepField.isHidden ? 0 : 80
+            hintField.frame = NSRect(x: 14, y: 11, width: max(0, b.width - 28 - steps), height: 14)
+            stepField.frame = NSRect(x: b.width - 14 - 80, y: 11, width: 80, height: 14)
             if above > 0 {
                 // The description of the option under the pointer, or the detail, between the request and the buttons.
                 detailField.frame = NSRect(x: 14, y: over, width: max(0, b.width - 28), height: above - 8)
@@ -784,13 +984,16 @@ final class SessionBubble: GlassPill {
             denyButton.frame = NSRect(x: 14, y: row, width: max(0, w), height: 24)
             allowButton.frame = NSRect(x: 14 + w + 8, y: row, width: max(0, w), height: 24)
             alwaysButton.frame = NSRect(x: 14, y: row + 30, width: max(0, b.width - 28), height: 24)
-            // Claude's question: one option per row, the first on top.
-            let n = model.options.count
-            for (i, o) in optionButtons.enumerated() where i < n {
-                o.frame = NSRect(x: 14, y: row + CGFloat(n - 1 - i) * 30, width: max(0, b.width - 28), height: 24)
+            // Claude's question: one option per row, the first on top, then your own words, then "Send".
+            if let q = question {
+                func line(_ k: Int) -> NSRect { NSRect(x: 14, y: row + CGFloat(k) * 30, width: max(0, b.width - 28), height: 24) }
+                for (i, o) in optionButtons.enumerated() where i < q.options.count { o.frame = line(q.options.count - 1 - i + Self.rowsUnder(q)) }
+                otherButton.frame = line(q.several ? 1 : 0)
+                sendButton.frame = typing ? allowButton.frame : line(0)
+                backButton.frame = denyButton.frame
             }
             let shown: CGFloat = b.width > Self.cardWidth * 0.8 && b.height > 60 ? 1 : 0
-            for v in [titleField, bodyField, hintField, detailField, denyButton, allowButton, alwaysButton] + optionButtons as [NSView] { Self.fade(v, shown) }
+            for v in [titleField, bodyField, hintField, stepField, detailField] + answerButtons as [NSView] { Self.fade(v, shown) }
         }
         setRadius(mode == .card || mode == .note ? 18 : min(b.height, b.width) / 2)
     }
@@ -814,9 +1017,11 @@ final class SessionBubble: GlassPill {
         guard !allowButton.isHidden, allowButton.alphaValue > 0.5 else { return nil }
         return (denyButton.convert(denyButton.bounds, to: nil), allowButton.convert(allowButton.bounds, to: nil))
     }
-    /// The option buttons of a question card, in the window.
-    var choiceFrames: [NSRect] {
-        optionButtons.filter { !$0.isHidden && $0.alphaValue > 0.5 }.map { $0.convert($0.bounds, to: nil) }
+    /// The buttons of a question card, in the window: its options, then the others, by name.
+    var choiceFrames: (options: [NSRect], others: [String: NSRect])? {
+        func place(_ b: NSButton) -> NSRect? { b.isHidden || b.alphaValue <= 0.5 ? nil : b.convert(b.bounds, to: nil) }
+        let others = ["autre": otherButton, "envoyer": sendButton, "retour": backButton].compactMapValues(place)
+        return others.isEmpty ? nil : (optionButtons.compactMap(place), others)
     }
 
     /// The "Always allow" button, in the window (nil without it). For `/state`.
@@ -824,33 +1029,53 @@ final class SessionBubble: GlassPill {
         alwaysButton.isHidden || alwaysButton.alphaValue <= 0.5 ? nil : alwaysButton.convert(alwaysButton.bounds, to: nil)
     }
 
-    private var buttonsHeight: CGFloat { mode == .card ? CGFloat(Self.buttonRows(model)) * (24 + 6) : 0 }
+    private var buttonsHeight: CGFloat { mode == .card ? CGFloat(buttonRows) * (24 + 6) : 0 }
     static let armDelay: TimeInterval = 0.6
-    private var answerButtons: [NSButton] { [allowButton, denyButton, alwaysButton] + optionButtons }
+    private var answerButtons: [NSButton] { [allowButton, denyButton, alwaysButton] + optionButtons + [otherButton, sendButton, backButton] }
 
     @objc private func buttonClicked(_ sender: NSButton) {
-        guard let ask = model.ask, ask == armedAsk, model.options.isEmpty, sender.isEnabled, sender.alphaValue > 0.5 else { return }
+        guard let ask = model.ask, ask == armedAsk, model.questions.isEmpty, sender.isEnabled, sender.alphaValue > 0.5 else { return }
         answeredAsk = ask
-        for b in answerButtons { b.isEnabled = false }
+        enableButtons()
         onAnswer?(model.id, ask, sender === allowButton)
     }
 
     /// "Always allow": the same delay before it can be clicked, the same signed answer.
     @objc private func alwaysClicked(_ sender: NSButton) {
-        guard let ask = model.ask, ask == armedAsk, model.options.isEmpty, model.always == sender.title,
+        guard let ask = model.ask, ask == armedAsk, model.questions.isEmpty, model.always == sender.title,
               sender.isEnabled, !sender.isHidden, sender.alphaValue > 0.5 else { return }
         answeredAsk = ask
-        for b in answerButtons { b.isEnabled = false }
+        enableButtons()
         onAlways?(model.id, ask)
     }
 
-    /// One of the options of Claude's question: the same delay before it can be clicked, the same signed answer.
+    /// A button of Claude's question takes this click: the same delay before it can be clicked as Allow and Deny.
+    private func takes(_ sender: NSButton) -> Bool {
+        question != nil && form?.ask == armedAsk && sender.isEnabled && !sender.isHidden && sender.alphaValue > 0.5
+    }
+
+    /// One of its options: that answers it, or ticks a box if it takes several.
     @objc private func optionClicked(_ sender: NSButton) {
-        guard let ask = model.ask, ask == armedAsk, model.options.indices.contains(sender.tag),
-              sender.isEnabled, !sender.isHidden, sender.alphaValue > 0.5 else { return }
-        answeredAsk = ask
-        for b in answerButtons { b.isEnabled = false }
-        onChoose?(model.id, ask, sender.tag)
+        guard takes(sender), let f = form, let q = question, q.options.indices.contains(sender.tag) else { return }
+        guard q.several else {
+            form?.replies[f.step] = CardReply(picked: [sender.tag])
+            moveOn()
+            return
+        }
+        form?.replies[f.step].picked.formSymmetricDifference([sender.tag])
+        onTouch?()
+        refresh()
+    }
+
+    @objc private func otherClicked(_ sender: NSButton) {
+        guard takes(sender) else { return }
+        form?.typing = true
+        changedForm()
+    }
+    @objc private func backClicked(_ sender: NSButton) { if takes(sender) { stopTyping() } }
+    @objc private func sendClicked(_ sender: NSButton) {
+        guard takes(sender) else { return }
+        if typing { keepWords() } else { moveOn() }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -865,16 +1090,28 @@ final class SessionBubble: GlassPill {
     /// Its "–" puts the card away: nothing is decided, nothing is sent to Claude. Anywhere else (the buttons take
     /// their own clicks), a click opens the session, or the card of a folded one. Not the second click of a
     /// double one: it would undo what the first did.
-    override func mouseDown(with event: NSEvent) { foldPressed = foldZone(event) }
+    override func mouseDown(with event: NSEvent) { pressed = zone(event) }
     override func mouseUp(with event: NSEvent) {
-        let pressed = foldPressed
-        foldPressed = false
-        guard event.clickCount < 2, pressed == foldZone(event) else { return }
-        if pressed { onFold?(model.id) } else { onClick?(model.id) }
+        let down = pressed
+        pressed = .card
+        guard event.clickCount < 2, down == zone(event) else { return }
+        switch down {
+        case .card: onClick?(model.id)
+        case .fold: onFold?(model.id)
+        case .step: if let f = form, f.step > 0, !f.typing, f.ask != answeredAsk { go(to: f.step - 1) } else { onTouch?() }
+        case .answers: onTouch?()
+        }
     }
-    private func foldZone(_ e: NSEvent) -> Bool {
-        guard mode == .card else { return false }
-        return foldMark.frame.insetBy(dx: -9, dy: -9).contains(content.convert(e.locationInWindow, from: nil))
+    /// What a click on the card is for. Between the buttons of a question, nothing: a click that just misses one, halfway
+    /// through your answers, must not take you to Claude.
+    private enum Zone { case card, fold, step, answers }
+    private func zone(_ e: NSEvent) -> Zone {
+        guard mode == .card else { return .card }
+        let p = content.convert(e.locationInWindow, from: nil)
+        if foldMark.frame.insetBy(dx: -9, dy: -9).contains(p) { return .fold }
+        guard question != nil else { return .card }
+        if !stepField.isHidden, p.x > stepField.frame.midX - 14, p.y < stepField.frame.maxY + 6 { return .step }
+        return p.y >= buttonsY(height: bounds.height) && p.y <= buttonsY(height: bounds.height) + buttonsHeight ? .answers : .card
     }
 
     /// systemYellow, a little darker on a light background so the mark stays readable on the glass.
@@ -954,7 +1191,11 @@ final class BubbleStack: NSView {
     var onClick: ((String) -> Void)?
     var onAnswer: ((String, UUID, Bool) -> Void)?
     /// An option picked on a question card: session, request, option. Set by ClaudeLink (there is one column).
-    static var onChoose: ((String, UUID, Int) -> Void)?
+    static var onReply: ((String, UUID, [CardReply]) -> Void)?
+    /// The last click that answered without ending it (see `Bot.runAfterYou`).
+    private(set) var touchedAt = -Double.infinity
+    /// Return, in the field, sent the last answer.
+    var onTyped: (() -> Void)?
     /// "Always allow" clicked: session, request. Set by ClaudeLink too.
     static var onAlways: ((String, UUID) -> Void)?
     /// -1: the column grows to the left of Bip, +1: to the right.
@@ -1044,14 +1285,15 @@ final class BubbleStack: NSView {
 
     var isEmpty: Bool { order.isEmpty }
     /// Each card that shows buttons to answer, in window coordinates: Deny and Allow, or for Claude's question
-    /// the area of its options (as both). Bip holds still while there is one (`Bot.cardHold`).
+    /// the area of its buttons (as both). Bip holds still while there is one (`Bot.cardHold`).
     /// `/state` lists the buttons themselves: `permissionButtons`, `choiceButtons`.
     var answerFrames: [(id: String, deny: NSRect, allow: NSRect)] {
         order.compactMap { id in
             guard let b = bubbles[id] else { return nil }
             if let f = b.answerFrames { return (id, f.deny, f.allow) }
-            let options = b.choiceFrames.reduce(NSRect.null) { $0.union($1) }
-            return options.isNull ? nil : (id, options, options)
+            guard let c = b.choiceFrames else { return nil }
+            let all = (c.options + c.others.values).reduce(NSRect.null) { $0.union($1) }
+            return (id, all, all)
         }
     }
     /// The column on screen, for `/state`.
@@ -1071,16 +1313,17 @@ final class BubbleStack: NSView {
             return d
         }
     }
-    /// The option buttons on screen (top-left origin, points): `/state` → `boutons_choix`, to check a click lands.
+    /// A question's buttons on screen (top-left origin, points): `/state` → `boutons_choix`, to check a click lands.
     var choiceButtons: [[String: Any]] {
         guard let w = window else { return [] }
         let top = NSScreen.screens.first?.frame.maxY ?? 0
+        func rect(_ r: NSRect) -> [Int] {
+            let s = w.convertToScreen(r)
+            return [Int(s.minX.rounded()), Int((top - s.maxY).rounded()), Int(s.width.rounded()), Int(s.height.rounded())]
+        }
         return order.compactMap { id in
-            let rects = (bubbles[id]?.choiceFrames ?? []).map { r -> [Int] in
-                let s = w.convertToScreen(r)
-                return [Int(s.minX.rounded()), Int((top - s.maxY).rounded()), Int(s.width.rounded()), Int(s.height.rounded())]
-            }
-            return rects.isEmpty ? nil : ["session": id, "options": rects]
+            guard let c = bubbles[id]?.choiceFrames else { return nil }
+            return ["session": id, "options": c.options.map(rect)].merging(c.others.mapValues(rect)) { a, _ in a }
         }
     }
     /// What the pointer shows on the cards (`/state` → `survol`): a card's detail (`carte`), the description
@@ -1122,7 +1365,10 @@ final class BubbleStack: NSView {
                 b.onClick = { [weak self] id in self?.clicked(id) }
                 b.onFold = { [weak self] id in self?.fold(id) }
                 b.onAnswer = { [weak self] id, ask, allow in self?.onAnswer?(id, ask, allow) }
-                b.onChoose = { id, ask, option in Self.onChoose?(id, ask, option) }
+                b.onReply = { id, ask, replies in Self.onReply?(id, ask, replies) }
+                b.onStep = { [weak self] id in self?.stepped(id) }
+                b.onTouch = { [weak self] in self?.touchedAt = CACurrentMediaTime() }
+                b.onTyped = { [weak self] in self?.onTyped?() }
                 b.onAlways = { id, ask in Self.onAlways?(id, ask) }
                 addSubview(b)
                 bubbles[m.id] = b
@@ -1138,7 +1384,7 @@ final class BubbleStack: NSView {
             if size != overflowSize { overflowSize = size; relayout = true }
         }
         cardHeights = [:]
-        for m in shown where m.state == .waiting { cardHeights[m.id] = SessionBubble.restingCardHeight(m) }
+        for m in shown where m.state == .waiting { cardHeights[m.id] = bubbles[m.id]?.restingHeight }
         plan()
         if relayout { moving = true }
     }
@@ -1162,6 +1408,18 @@ final class BubbleStack: NSView {
         plan()
         moving = true
     }
+
+    /// Another of Claude's questions on that card: the room is shared out again, and it is the card that stays open.
+    private func stepped(_ id: String) {
+        guard let b = bubbles[id], cardHeights[id] != nil else { return }
+        cardHeights[id] = b.restingHeight
+        openCard = id
+        plan()
+        moving = true
+    }
+
+    /// His menu takes the keyboard: the field gives it up.
+    func stopTyping() { for b in bubbles.values { b.stopTyping() } }
 
     /// The language changed: every bubble written again, the column laid out for their new sizes.
     func relocalize() {
@@ -1359,6 +1617,7 @@ final class BubbleStack: NSView {
             // (A card, or a line that opens, is in its place at once: its buttons move once.)
             b.place(off: b.mode == .orb ? off(id, b.target) : .zero)
             b.guardButtons()
+            b.followField()
         }
         if !overflow.isHidden, glide != nil {
             let o = off(Self.more, overflowPlace)

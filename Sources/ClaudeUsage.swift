@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Your plan's usage limits, as Claude Code's own `/usage` tells them.
 ///
@@ -54,6 +54,9 @@ final class ClaudeUsage {
         tell.forEach { $0() }
     }
 
+    /// For off-screen previews: these, without asking anyone.
+    func pretend(_ words: String) { limits = Self.parse(words) }
+
     /// "Current session: 42% used · resets Dec 18, 3pm (Europe/Paris)", "Current week (all models): 41% used · day 3 of 7
     /// · resets Dec 22 at 5pm (Europe/Paris)", "Current week (Opus): …".
     static func parse(_ words: String) -> [Limit] {
@@ -97,4 +100,43 @@ final class ClaudeUsage {
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], o["is_error"] as? Bool != true else { return nil }
         return o["result"] as? String
     }
+}
+
+/// The limits in words and colors, for the menu and the settings window.
+extension ClaudeUsage {
+    static func name(_ l: Limit) -> String {
+        switch l.kind {
+        case .session: return txt.limitSession
+        case .week: return txt.limitWeek
+        case .model(let n): return txt.limitWeek(n)
+        }
+    }
+
+    /// All of them for the menu: "5 h 42 % · Semaine 78 %". With a model's own limit beside them, it is
+    /// tightened as far as it has to be: "5 h 42% · Sem. 78% · Fable 12%". Never cut: a figure would go missing.
+    static func line(_ limits: [Limit]) -> String {
+        func joined(_ week: String) -> String {
+            limits.map { l in
+                let name: String
+                switch l.kind {
+                case .session: name = txt.limitSessionShort
+                case .week: name = week
+                case .model(let n): name = n
+                }
+                return "\(name) \(share(l.percent))"
+            }.joined(separator: " · ")
+        }
+        let short = joined(txt.limitWeekShort), tight = short.replacingOccurrences(of: #"\s%"#, with: "%", options: .regularExpression)
+        return [joined(txt.limitWeek), short].first { MenuKit.fit($0, .menuFont(ofSize: 0)) == $0 } ?? tight
+    }
+
+    static func share(_ percent: Int) -> String {
+        (Double(percent) / 100).formatted(.percent.precision(.fractionLength(0)).locale(ClaudeLink.clockLocale))
+    }
+
+    static func resets(_ l: Limit) -> String? {
+        ClaudeLink.resumeTime([l.resets]).map { txt.limitResets($0.time, day: $0.day) }
+    }
+
+    static func color(_ percent: Int) -> NSColor { percent >= 90 ? .systemRed : percent >= 75 ? .systemOrange : .systemGreen }
 }

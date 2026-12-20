@@ -32,12 +32,20 @@ if let i = args.firstIndex(of: "--setup-preview"), i + 1 < args.count {
     SetupAssistant.preview(to: args[i + 1])
     exit(0)
 }
+if let i = args.firstIndex(of: "--settings-preview"), i + 1 < args.count {
+    AppDelegate().previewSettings(to: args[i + 1])
+    exit(0)
+}
 if let i = args.firstIndex(of: "--dmg-background"), i + 1 < args.count {
     DiskImageArt.render(to: args[i + 1])
     exit(0)
 }
 if let i = args.firstIndex(of: "--setup-bip"), i + 1 < args.count {
     SetupLiveBip.sheet(to: args[i + 1])
+    exit(0)
+}
+if let i = args.firstIndex(of: "--teleport"), i + 1 < args.count {
+    Teleport.sheet(to: args[i + 1], args.dropFirst(i + 2).lazy.compactMap(Hero.init(rawValue:)).first ?? .bip, args.dropFirst(i + 2).first { ["white", "dark"].contains($0) })
     exit(0)
 }
 if let i = args.firstIndex(of: "--art"), i + 1 < args.count {

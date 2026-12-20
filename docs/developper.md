@@ -76,11 +76,13 @@ Bip n'a pas d'icône dans le Dock : il se contrôle depuis son icône dans la ba
 Un Bip d'essai à part, fait du vrai code : son port, ses réglages en mémoire, son propre dossier personnel. Ton Bip, tes réglages et ton Claude Code ne sont pas touchés. Les clics passent par sa vraie fenêtre, et les réponses par le vrai script des hooks.
 
 - `mise-a-jour` : l'avis de nouvelle version, avec un faux GitHub.
-- `limites` : les limites d'usage du menu, avec un faux Claude Code.
+- `limites` : les limites d'usage, dans le menu et les réglages, avec un faux Claude Code.
+- `reglages` : le menu, qui doit rester étroit, et chaque choix de la fenêtre de réglages (ouverte hors de l'écran).
 - `sessions` : menu, trajets, cartes autorisées et refusées, écran verrouillé, balade.
+- `questions` : les questions de Claude sur la carte (un choix, plusieurs, tes propres mots, plusieurs questions). Avec `CLAVIER=1`, et toujours chez GitHub, elle vérifie aussi que le champ prend vraiment le clavier puis le rend : celui de ce Mac est pris une seconde.
 - `viens` : « Viens ici », la poursuite, le clic qui l'envoie dans un coin, le retour sans clic.
 - `cachette` : bulles en arc autour de lui, visible ou caché, cartes à côté de lui, coups d'œil, vidéo en plein écran.
-- `personnages` : le choix dans le menu, et pour chacun sa taille, ses coins, ses cachettes, ses bulles et ses phrases.
+- `personnages` : le choix dans les réglages, et pour chacun sa taille, ses coins, ses cachettes, ses bulles et ses phrases.
 
 `tests/preparer.py` détourne ce qui toucherait au Mac (souris, réglages, fenêtres ouvertes). Si le code qu'il cherche a changé, il s'arrête et dit lequel.
 

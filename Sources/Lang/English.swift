@@ -107,6 +107,13 @@ struct English: Texts {
     let allowButton = "Allow"
     let denyButton = "Deny"
     let foldCard = "Fold the card"
+    let otherAnswer = "Something else…"
+    let typeAnswer = "Type your answer, then Return"
+    let sendButton = "Send"
+    let nextButton = "Next"
+    let addButton = "Add"
+    let backButton = "Back"
+    func question(_ n: Int, of total: Int) -> String { "\(n) of \(total)" }
     func always(_ rules: String, session: Bool) -> String { "Always \(rules) · \(session ? "this session" : "this project")" }
     func openFolder(_ path: String) -> String { "Open \(path) · this session" }
     let deniedFromBip = "The user denied this from Botsitter."

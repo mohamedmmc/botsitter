@@ -27,7 +27,7 @@ Bip lives in a corner of your screen and keeps an eye on **Claude Code**. Go do 
 
 ## 💬 Answer in one click
 
-Claude wants to run a command? Bip shows you which one. Click **Allow** or **Deny** without leaving what you're doing.
+Claude wants to run a command? Bip shows you which one. Click **Allow** or **Deny** without leaving what you're doing. Claude has questions? Pick an answer, or type your own, right there too.
 
 <p align="center">
   <img src="docs/images/en/carte.webp" width="640" alt="Bip raises his hand next to a card with two buttons, Deny and Allow">

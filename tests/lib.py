@@ -89,10 +89,10 @@ def hook(i, event, app=None, **more):
     subprocess.run(['/bin/bash', HOME + '/.bip/bip-hook.sh'], text=True, env=ENV | (dict(__CFBundleIdentifier=app) if app else {}),
                    input=json.dumps(dict(session_id=sid(i), hook_event_name=event, cwd=f'/tmp/projet{i}', **more)))
 
-def ask(i, wait=40):
-    """Claude demande l'autorisation de lancer « npm test » : ce que le hook répondra est dans .stdout."""
+def ask(i, wait=40, tool='Bash', **given):
+    """Claude demande l'autorisation de lancer « npm test » (ou cet outil) : ce que le hook répondra est dans .stdout."""
     p = subprocess.Popen(['/bin/bash', HOME + '/.bip/bip-hook.sh', 'ask', str(wait)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=ENV)
-    p.stdin.write(json.dumps(dict(session_id=sid(i), hook_event_name='PermissionRequest', cwd=f'/tmp/projet{i}', tool_name='Bash', tool_input=dict(command='npm test'))))
+    p.stdin.write(json.dumps(dict(session_id=sid(i), hook_event_name='PermissionRequest', cwd=f'/tmp/projet{i}', tool_name=tool, tool_input=given or dict(command='npm test'))))
     p.stdin.close()
     return p
 

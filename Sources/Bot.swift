@@ -160,7 +160,7 @@ final class Bot: NSObject {
     private var followCursor = false
     private var called = false              // "Come here", roaming: on his way to the pointer, whatever is on show
     /// "Come here": running after your pointer, then at your heels (see `runAfterYou`). `left`: seconds before he gives up.
-    private struct Chase { let since: Double; var left = 12.0, caught = false }
+    private struct Chase { var since: Double; var left = 12.0, caught = false }
     private var chase: Chase?
     private static let heelTime = 8.0       // how long he stays at your heels, waiting for a click
     private static let leash: CGFloat = 60  // how far the pointer may go from him before he runs again
@@ -460,6 +460,12 @@ final class Bot: NSObject {
         stack.onClick = { [weak self] id in self?.onSessionClick?(id) }
         stack.onAnswer = { [weak self] id, ask, allow in self?.onSessionAnswer?(id, ask, allow) }
         stack.onMore = { [weak self] in self?.openMenu() }
+        stack.onTyped = { [weak self] in if let self, self.chase != nil { self.sendOff(CACurrentMediaTime()) } }
+        // Where you type an answer is above his card: in his space too, which is above every window.
+        AnswerField.onWindow = { [weak self] w, shown in
+            guard let self, let space = self.fixedSpace, space.contains(self.window) || !shown else { return }
+            if shown { space.insert(w) } else { space.remove(w) }
+        }
         view.bubbleLayer.isHidden = true
     }
 
@@ -672,6 +678,8 @@ final class Bot: NSObject {
     /// clicked, and still as long as it stays near (it has to reach him). He runs again once it is gone.
     private func runAfterYou(_ now: Double, _ dt: CGFloat) {
         guard var c = chase else { return }
+        // Claude asks several things: he stays until you have answered the last one.
+        c.since = max(c.since, stack.touchedAt)
         if clicked(since: c.since, now) { sendOff(now); return }
         // Under your finger or his menu, he holds still. Arrived, so does a card waiting for an answer: you are about
         // to click it. (On the run, it may sweep under the pointer: that stops nobody.)
@@ -3672,6 +3680,7 @@ final class Bot: NSObject {
         // His space is above every window, menus included: step out of it while his menu is open.
         let fixed = fixedSpace?.contains(window) == true
         if fixed { fixedSpace?.remove(window) }
+        stack.stopTyping()
         menuUp = true
         defer { menuUp = false }
         if let e { NSMenu.popUpContextMenu(menu, with: e, for: view) } else { menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }

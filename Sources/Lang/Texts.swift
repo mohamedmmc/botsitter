@@ -147,6 +147,13 @@ protocol Texts {
     var allowButton: String { get }          // the card's buttons, when Claude asks for permission
     var denyButton: String { get }
     var foldCard: String { get }             // the card's "–", for VoiceOver
+    var otherAnswer: String { get }          // last choice under Claude's question: your own words
+    var typeAnswer: String { get }           // in the empty field, where you type them
+    var sendButton: String { get }           // your answers go to Claude
+    var nextButton: String { get }           // to Claude's next question
+    var addButton: String { get }            // your own words, added to the boxes you ticked
+    var backButton: String { get }
+    func question(_ n: Int, of total: Int) -> String        // which of Claude's questions the card is at
     func always(_ rules: String, session: Bool) -> String   // third button: the exact rule, and until when
     func openFolder(_ path: String) -> String               // same button: a folder Claude may then change, until the session ends
     var deniedFromBip: String { get }        // told to Claude when you click Deny

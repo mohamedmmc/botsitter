@@ -27,7 +27,7 @@ Bip vit dans un coin de ton écran et garde un œil sur **Claude Code**. Fais au
 
 ## 💬 Réponds d'un clic
 
-Claude veut lancer une commande ? Bip te montre laquelle. Clique sur **Autoriser** ou **Refuser**, sans changer de fenêtre.
+Claude veut lancer une commande ? Bip te montre laquelle. Clique sur **Autoriser** ou **Refuser**, sans changer de fenêtre. Claude a des questions ? Choisis une réponse, ou écris la tienne, au même endroit.
 
 <p align="center">
   <img src="docs/images/fr/carte.webp" width="640" alt="Bip lève la main à côté d'une carte avec deux boutons, Refuser et Autoriser">

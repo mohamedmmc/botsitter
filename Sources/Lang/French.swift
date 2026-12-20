@@ -107,6 +107,13 @@ struct French: Texts {
     let allowButton = "Autoriser"
     let denyButton = "Refuser"
     let foldCard = "Replier la carte"
+    let otherAnswer = "Autre réponse…"
+    let typeAnswer = "Écris ta réponse, puis Entrée"
+    let sendButton = "Envoyer"
+    let nextButton = "Suivant"
+    let addButton = "Ajouter"
+    let backButton = "Retour"
+    func question(_ n: Int, of total: Int) -> String { "\(n) sur \(total)" }
     func always(_ rules: String, session: Bool) -> String { "Toujours \(rules) · \(session ? "cette session" : "ce projet")" }
     func openFolder(_ path: String) -> String { "Ouvrir \(path) · cette session" }
     let deniedFromBip = "L'utilisateur a refusé depuis Botsitter."

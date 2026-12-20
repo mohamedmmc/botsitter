@@ -53,8 +53,10 @@ func click(_ v: NSView, _ r: NSRect) -> String {
     }
     let p = at()
     tClicked = CACurrentMediaTime()
-    if v is NSButton {          // un bouton attend lui-même que la souris se relève
-        app.postEvent(event(.leftMouseUp, p, w), atStart: false)
+    if v is NSButton {          // un bouton attend lui-même que la souris se relève : un dixième de seconde, comme un doigt
+        tPressed = 1
+        defer { tPressed = 0; tClicked = CACurrentMediaTime() }
+        RunLoop.main.add(Timer(timeInterval: 0.1, repeats: false) { _ in app.postEvent(event(.leftMouseUp, p, w), atStart: false) }, forMode: .common)
         w.sendEvent(event(.leftMouseDown, p, w))
     } else {
         w.sendEvent(event(.leftMouseDown, p, w))
@@ -113,6 +115,27 @@ func run(_ c: [String]) -> Any {
         if c[1] == "more" { var r = ""; let n = menuOpened { r = click(stack.tMore, stack.tMore.bounds) }; return "\(r), menu de \(n) lignes" }
         guard let b = stack.tBubble(c[2]), let (v, r) = b.tTarget(c[1]) else { return "absent" }
         return click(v, r)
+    case "type":                // du texte, ou une touche : « retour », « retour+maj », « échap », « cmd+v »…
+        guard let f = stack.tBubble(c[1])?.tField else { return "pas de champ" }
+        func key(_ s: String, _ code: UInt16 = 0, _ m: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: m, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: f.windowNumber,
+                             context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)!
+        }
+        if c[2] == "touche" {
+            switch c[3] {
+            case "retour": f.sendEvent(key("\r", 36))
+            case "retour+maj": f.sendEvent(key("\r", 36, .shift))
+            case "échap": f.sendEvent(key("\u{1b}", 53))
+            default: return f.performKeyEquivalent(with: key(String(c[3].last!), 0, .command)) ? "ok" : "ignorée"
+            }
+        } else { for ch in c[2] { f.sendEvent(key(String(ch))) } }
+        return "ok"
+    case "keyboard":            // à qui va le clavier : F19, que personne n'utilise, arrive-t-elle au champ ?
+        while app.nextEvent(matching: [.keyDown, .keyUp], until: nil, inMode: .default, dequeue: true) != nil {}
+        for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 80, keyDown: down)?.post(tap: .cghidEventTap) }
+        let got = app.nextEvent(matching: .keyDown, until: Date().addingTimeInterval(0.5), inMode: .default, dequeue: true)?.keyCode == 80
+        return ["recue": got, "peut_taper": CGPreflightPostEventAccess(), "fenetre": app.keyWindow != nil,
+                "devant": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""] as [String: Any]
     case "clickmark": guard let m = bot.tMark else { return "absente" }; return click(m.tDisc, m.tDisc.bounds)
     case "clickat": tMouse = CGPoint(x: Double(c[1])!, y: Double(c[2])!); tClicked = CACurrentMediaTime(); return "ok"     // un clic ailleurs que sur lui
     case "pet":

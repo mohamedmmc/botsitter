@@ -171,6 +171,7 @@ func run(_ c: [String]) -> Any {
     case "notch": return bot.notchState.merging(["taille": bot.tShrink, "oreille": bot.tEar, "bulles": !stack.isHidden, "niveau": w.level.rawValue, "alpha": bot.tBody]) { $1 }
     case "limits": ClaudeUsage.shared.pretend(c[1]); return ClaudeUsage.shared.limits.count      // celles-ci, sans demander à personne
     case "team": return bot.tTeam
+    case "noir": return bot.tBlack
     case "teamhover":           // la souris sur l'un d'eux (« seul » : lui, sans session)
         guard let c = bot.tCell(c[1]) else { return "absent" }
         tMouse = c.window!.convertPoint(toScreen: c.convert(NSPoint(x: c.bounds.midX, y: 60), to: nil)); return "ok"

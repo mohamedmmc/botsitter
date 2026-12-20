@@ -190,12 +190,12 @@ final class TeamCell: NSView {
     }
 
     /// He comes in: from his place beside the notch (`from`: where his feet were, in this view, and how big he was there), or
-    /// from nowhere, a moment after the one before him.
-    func enter(from: (feet: CGPoint, scale: CGFloat)?, after delay: Double) {
+    /// from nowhere, a moment after the one before him. `slow`: how many times longer he takes.
+    func enter(from: (feet: CGPoint, scale: CGFloat)?, after delay: Double, slow: Double) {
         func spring(_ key: String, _ a: Any, _ b: Any) -> CASpringAnimation {
             let s = CASpringAnimation(keyPath: key)
-            s.mass = 1; s.stiffness = 300; s.damping = 22
-            s.duration = min(0.6, s.settlingDuration)
+            s.mass = 1; s.stiffness = 300 / (slow * slow); s.damping = 22 / slow
+            s.duration = min(0.6 * slow, s.settlingDuration)
             s.fromValue = a; s.toValue = b
             s.beginTime = CACurrentMediaTime() + delay
             s.fillMode = .backwards
@@ -209,8 +209,8 @@ final class TeamCell: NSView {
         stage.add(spring("position", NSValue(point: p), NSValue(point: stage.position)), forKey: "in-place")
         for l in [name.layer, line.layer, dot, from == nil ? stage : nil].compactMap({ $0 }) {
             let f = CABasicAnimation(keyPath: "opacity")
-            f.fromValue = 0; f.duration = 0.15
-            f.beginTime = CACurrentMediaTime() + delay + (l === stage ? 0 : 0.1)
+            f.fromValue = 0; f.duration = 0.15 * slow
+            f.beginTime = CACurrentMediaTime() + delay + (l === stage ? 0 : 0.1 * slow)
             f.fillMode = .backwards
             l.add(f, forKey: "in-fade")
         }
@@ -344,8 +344,9 @@ final class NotchTeam {
     }
 
     /// Opens, or shows something else. `lead`: the one who comes from beside the notch, where his feet are and how big he is.
+    /// `slow`: how many times longer it takes to open.
     func show(_ s: NotchSpot, ear width: CGFloat, _ p: TeamPlan, _ members: [TeamMember], chosen: String?, extra: Int, _ figures: [TeamGauge.Figure],
-              lead: (id: String, feet: CGPoint, scale: CGFloat)?, animated: Bool) {
+              lead: (id: String, feet: CGPoint, scale: CGFloat)?, slow: Double, animated: Bool) {
         let opening = !isOpen, was = plan
         if opening {
             let h = min(680, s.notch.maxY - 80)
@@ -371,7 +372,7 @@ final class NotchTeam {
                 if animated {
                     let from = lead.flatMap { l in l.id == m.id && opening ? l : nil }
                     c.enter(from: from.map { l in (CGPoint(x: l.feet.x - window.frame.minX - r.minX, y: window.frame.maxY - l.feet.y - r.minY), l.scale) },
-                            after: opening ? 0.04 * Double(i) : 0)
+                            after: opening ? 0.04 * slow * Double(i) : 0, slow: opening ? slow : 1)
                 }
             } else if c.frame != r {
                 let old = c.layer?.position
@@ -401,11 +402,11 @@ final class NotchTeam {
         }
         if opening {
             window.orderFrontRegardless()
-            go(from: path(0, s.notch.width / 2 + width, s.notch.height, 9), path(p.size), animated ? .spring : .none)
+            go(from: path(0, s.notch.width / 2 + width, s.notch.height, 9), path(p.size), animated ? .spring(slow) : .none)
         } else if let was, was.size != p.size {
             // Higher, at once: the card it makes room for is already there. Lower, or as wide as the team, softly.
             let higher = p.size.height > was.size.height && p.size.width == was.size.width
-            go(from: shape.presentation()?.path, path(p.size), !animated || higher ? .none : p.size.width > was.size.width ? .spring : .soft)
+            go(from: shape.presentation()?.path, path(p.size), !animated || higher ? .none : p.size.width > was.size.width ? .spring(1) : .soft)
         }
     }
 
@@ -446,7 +447,7 @@ final class NotchTeam {
         plan = nil
     }
 
-    private enum Pace { case none, spring, soft }
+    private enum Pace { case none, spring(Double), soft }
     private func go(from: CGPath?, _ to: CGPath, _ pace: Pace) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -457,10 +458,10 @@ final class NotchTeam {
             let a: CABasicAnimation
             switch pace {
             case .none: continue
-            case .spring:
+            case .spring(let slow):
                 let s = CASpringAnimation(keyPath: "path")
-                s.mass = 1; s.stiffness = 340; s.damping = 28
-                s.duration = min(0.55, s.settlingDuration)
+                s.mass = 1; s.stiffness = 340 / (slow * slow); s.damping = 28 / slow
+                s.duration = min(0.55 * slow, s.settlingDuration)
                 a = s
             case .soft:
                 a = CABasicAnimation(keyPath: "path")

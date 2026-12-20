@@ -41,6 +41,12 @@ extension Bot {
                     ["perso": c.member?.hero.rawValue ?? "", "scene": c.member?.scene.rawValue ?? "", "nom": c.member?.name ?? "", "ligne": c.member?.line ?? "", "joue": c.playing,
                      "place": r(c.window?.convertToScreen(c.convert(c.bounds, to: nil)) ?? .zero)] as [String: Any] }]
     }
+    /// Le noir tel qu'il est à cet instant, en pleine ouverture : l'heure, sa largeur, sa hauteur, et ce qu'on voit de la carte (0 à 1).
+    var tBlack: [Double] {
+        let b = team.tPath?.boundingBoxOfPath ?? .zero, c = stack.solo.flatMap { stack.tBubble($0) }
+        let seen = c.map { !$0.placed || $0.isHidden || stack.isHidden ? 0 : stack.layer?.presentation()?.opacity ?? 1 } ?? 0
+        return [CACurrentMediaTime(), opened == nil ? 0 : Double(b.width), opened == nil ? 0 : Double(b.height), Double(seen)]
+    }
     func tCell(_ id: String) -> TeamCell? { team.cells[id == "seul" ? "" : id] }
     var tMore2: MorePill { team.more }
     func tReduce(_ on: Bool) { setReduceMotion(on) }
@@ -131,3 +137,6 @@ extension SettingsRow { var tNote: String { subviews.compactMap { ($0 as? NSText
 //// VideoWatch.swift
 extension VideoWatch { func tSet(_ on: Bool) { set(on, essai: true) } }
 extension VideoMark { var tDisc: NSView { contentView! } }
+
+//// Team.swift
+extension NotchTeam { var tPath: CGPath? { (shape.presentation() ?? shape).path } }

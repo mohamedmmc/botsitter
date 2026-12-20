@@ -424,6 +424,8 @@ final class Bot: NSObject {
     private struct Opened {
         var all: Bool, since: Double, inside: Double, chosen: String? = nil
         var aim: (id: String, since: Double)? = nil, off: Double? = nil      // the pointer on another one, or off the card
+        /// Under your pointer, at once; by itself, you were not expecting it: softly, that many times longer.
+        var slow = 1.0
     }
     private var opened: Opened?
     private let team = NotchTeam()
@@ -1411,7 +1413,7 @@ final class Bot: NSObject {
                 opened = Opened(all: true, since: now, inside: now)
                 ClaudeUsage.shared.refresh {}
             } else if !asks.isEmpty, !menuUp {
-                opened = Opened(all: false, since: now, inside: now)
+                opened = Opened(all: false, since: now, inside: now, slow: 1.6)
             } else { return }
             knocking = nil
             bubble = nil
@@ -1479,7 +1481,7 @@ final class Bot: NSObject {
             : cast.order.compactMap { id in stack.model(id).map { TeamMember($0, cast.roles[id] ?? wantedHero, pixel: pixel) } }
         let me = members.first { $0.hero == wantedHero && p.cells[$0.id] != nil }
         team.show(n, ear: n.ear(build).width, p, members, chosen: o.chosen, extra: stack.extra, o.all ? figures(o.chosen) : [],
-                  lead: me.map { ($0.id, n.feet(build), n.unit(build) / TeamArt.unit) }, animated: !reduceMotion)
+                  lead: me.map { ($0.id, n.feet(build), n.unit(build) / TeamArt.unit) }, slow: o.slow, animated: !reduceMotion)
         if let s = fixedSpace, !menuUp, !s.contains(team.window) { s.insert(team.window) }
         let on = team.frame.contains(mouse) && o.all ? team.cell(at: mouse) : nil
         for (id, c) in team.cells {
@@ -2437,10 +2439,10 @@ final class Bot: NSObject {
         if inNotch {            // at rest, he is alone there: they come out under your pointer, or with news
             let now = CACurrentMediaTime()
             if let o = opened {                 // its card, once the black is there for it
-                let wait = now - o.since < (reduceMotion ? 0 : 0.18)
+                let wait = now - o.since < (reduceMotion ? 0 : 0.18 * o.slow)
                 if stack.isHidden, !wait, !reduceMotion, let l = stack.layer {
                     let a = CABasicAnimation(keyPath: "opacity")
-                    a.fromValue = 0; a.duration = 0.12
+                    a.fromValue = 0; a.duration = 0.12 * o.slow
                     l.add(a, forKey: "in")
                 }
                 stack.isHidden = wait
@@ -2633,7 +2635,7 @@ final class Bot: NSObject {
         // (60 ticks a second from 160 points away, so the fade starts on time). A text selection, a window
         // dragged at the other end of the screen leave his loop as it was.
         let moving = act == .walk || act == .dragged || act == .dance || act == .wave || act == .stretch || act == .oops
-            || slide != nil || jumpH > 0 || (opened.map { now - $0.since < 0.3 } ?? false) || beam != nil || leapIn != nil || growing != nil || isDragging || mouseIsDown || (pressed && pointerNear)
+            || slide != nil || jumpH > 0 || (opened.map { now - $0.since < 0.3 * $0.slow } ?? false) || beam != nil || leapIn != nil || growing != nil || isDragging || mouseIsDown || (pressed && pointerNear)
             || abs(winAlpha - fade) > 0.01 || bodyAlpha != bodyFade
             || deskRun != nil || lookUp != lookUpTarget || feeling == .party || feeling == .dizzy || dizzyFromDrag || stack.gliding
         if moving { lastMoving = now }

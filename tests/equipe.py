@@ -34,7 +34,13 @@ work(5); work(6); check('quatre au plus, les autres comptées', bool(until(lambd
 hook(5, 'SessionEnd', reason='other'); hook(6, 'SessionEnd', reason='other'); until(lambda: len(bip('rows')['rangs']) == 4, 4); check('sa session terminée, son personnage s’en va', bool(knock()) and bool(until(lambda: T()['plus'] == '', 3)))
 leave()
 
-story('une question'); p = ask(1); t = until(lambda: (lambda t: t if t['ouverte'] else None)(T()), 5); check('elle s’ouvre d’elle-même', bool(t)); c = bip.card(sid(1)); time.sleep(.5); t = T()
+def film(seconds=1):
+    until(lambda: bip('noir')[1], 5, .005); end = time.time() + seconds; r = []
+    while time.time() < end: r.append(bip('noir')); time.sleep(.01)
+    return r
+story('une question'); p = ask(1); f = film(); down = f[-1][2]; seen = next((v for v in f if v[3] > 0), None)
+check('elle s’ouvre en douceur : le noir descend, puis sa carte paraît', any(v[2] < .6 * down for v in f) and bool(seen) and seen[2] > .85 * down, [round(x, 2) for x in (seen or [])[2:]] + [down])
+t = until(lambda: (lambda t: t if t['ouverte'] else None)(T()), 5); check('elle s’ouvre d’elle-même', bool(t)); c = bip.card(sid(1)); time.sleep(.5); t = T()
 check('sur celui qui t’attend, seul', not t['toute'] and [v['scene'] for v in t['equipe'].values()] == ['wait'] and t['choisi'] == sid(1), t); check('sa carte à côté de lui, dans le noir', inside(row(1)['place'], t['cadre']) and row(1)['place'][0] >= list(places().values())[0][2] - 8, [row(1)['place'], t['cadre']])
 check('elle ne prend pas ta souris ailleurs', not t['prend']); time.sleep(1); check('elle reste tant que tu n’as pas répondu', T()['ouverte'])
 f = T()['cadre']; bip('hover', sid(1)); time.sleep(.6); check('la souris sur sa carte : rien ne bouge', T()['cadre'] == f and not T()['toute'], [f, T()['cadre']])

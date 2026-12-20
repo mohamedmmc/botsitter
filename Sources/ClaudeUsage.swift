@@ -112,13 +112,22 @@ extension ClaudeUsage {
         }
     }
 
-    /// "5 h 42 %", "Semaine 78 %"; a model's own limit has no short form.
-    static func short(_ l: Limit) -> String? {
-        switch l.kind {
-        case .session: return "\(txt.limitSessionShort) \(share(l.percent))"
-        case .week: return "\(txt.limitWeek) \(share(l.percent))"
-        case .model: return nil
+    /// All of them for the menu: "5 h 42 % · Semaine 78 %". With a model's own limit beside them, it is
+    /// tightened as far as it has to be: "5 h 42% · Sem. 78% · Fable 12%". Never cut: a figure would go missing.
+    static func line(_ limits: [Limit]) -> String {
+        func joined(_ week: String) -> String {
+            limits.map { l in
+                let name: String
+                switch l.kind {
+                case .session: name = txt.limitSessionShort
+                case .week: name = week
+                case .model(let n): name = n
+                }
+                return "\(name) \(share(l.percent))"
+            }.joined(separator: " · ")
         }
+        let short = joined(txt.limitWeekShort), tight = short.replacingOccurrences(of: #"\s%"#, with: "%", options: .regularExpression)
+        return [joined(txt.limitWeek), short].first { MenuKit.fit($0, .menuFont(ofSize: 0)) == $0 } ?? tight
     }
 
     static func share(_ percent: Int) -> String {

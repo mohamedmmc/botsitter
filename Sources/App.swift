@@ -336,13 +336,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.representedObject = ClaudeUsage.shared
             m.insertItem(item, at: m.index(of: here))
         }
-        // One line for all: the two that matter, what is the fullest under them, and the rest under the pointer.
+        // One line for all, when the fullest starts again under them, and the rest under the pointer.
         let fullest = limits.max { $0.percent < $1.percent }!
-        let item = NSMenuItem(title: limits.compactMap(ClaudeUsage.short).joined(separator: " · "), action: #selector(openUsage), keyEquivalent: "")
-        if case .model = fullest.kind, fullest.percent >= 75 {
-            subtitle("\(ClaudeUsage.name(fullest)) \(ClaudeUsage.share(fullest.percent))")
-        } else if let r = ClaudeUsage.resets(fullest) { subtitle(r) }
-        func subtitle(_ s: String) { if #available(macOS 14.4, *) { item.subtitle = MenuKit.fit(s, .menuFont(ofSize: 11)) } }
+        let item = NSMenuItem(title: ClaudeUsage.line(limits), action: #selector(openUsage), keyEquivalent: "")
+        if #available(macOS 14.4, *), let r = ClaudeUsage.resets(fullest) { item.subtitle = MenuKit.fit(r, .menuFont(ofSize: 11)) }
         item.image = MenuKit.dot(ClaudeUsage.color(fullest.percent))
         item.target = self
         item.toolTip = ([txt.usageLimits] + limits.map { l in

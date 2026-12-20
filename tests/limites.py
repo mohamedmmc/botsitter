@@ -2,7 +2,7 @@
 from lib import *
 
 VERSIONS = HOME + '/.local/share/claude/versions'
-LINE = '5 h 42 % · Semaine 78 %'
+LINE = '5 h 42% · Sem. 78% · Opus 93%'
 plain = lambda t: t.replace('\u202f', ' ').replace('\xa0', ' ')
 
 def program(mode, delay=0):
@@ -21,7 +21,8 @@ check('rien à la première ouverture', LINE not in before, before)
 check('menu resté ouvert : elles arrivent dedans, sur une ligne', after.count(LINE) == 1, after)
 check('les autres lignes ne bougent pas', [t for t in after if t != LINE] == before)
 row = next((i for i in bip('menu') if plain(i['titre']) == LINE), {'titre': '', 'bulle': '', 'sous': '', 'actif': False}); full = plain(row['bulle'])
-if row.get('sous'): check('la plus remplie, dessous', plain(row['sous']) == 'Semaine · Opus 93 %', row['sous'])
+if row.get('sous'): check('quand la plus remplie repart à zéro, dessous', row['sous'].startswith('Repart à zéro '), row['sous'])
+w = bip('menusize')[0]; check('le menu reste étroit', w <= 266, f'{w:.0f} pt')
 check('tout le détail dans la bulle', all(t in full for t in ('Session de 5 heures : 42 %', 'Semaine : 78 %', 'Semaine · Opus : 93 %')) and full.count('Repart à zéro ') == 3 and 'le 22 déc.' in full, full)
 check('cliquable', row['actif'])
 again, later = [[plain(t) for t in m] for m in bip('menulive', .5)]

@@ -167,18 +167,12 @@ final class TeamCell: NSView {
         if stage.opacity != a { stage.opacity = a }
     }
 
-    /// His loop: macOS turns the pictures by itself, 15 a second, and nothing is drawn here. `times`: for how long at most, in seconds.
+    /// His loop (see `TeamArt.loop`), for `seconds` at most.
     func play(_ on: Bool, during seconds: Double = 30) {
         guard on != playing else { return }
         playing = on
-        guard on, let n = strip?.count, n > 1 else { stage.removeAnimation(forKey: "loop"); return }
-        let a = CAKeyframeAnimation(keyPath: "contentsRect"), w = 1 / CGFloat(n)
-        a.values = (0..<n).map { NSValue(rect: NSRect(x: CGFloat($0) * w, y: 0, width: w, height: 1)) }
-        a.calculationMode = .discrete
-        a.duration = Double(n) / TeamArt.fps
-        a.repeatCount = Float((seconds / a.duration).rounded(.up))
-        a.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 30, preferred: Float(TeamArt.fps))
-        stage.add(a, forKey: "loop")
+        guard on, let strip, strip.count > 1 else { stage.removeAnimation(forKey: "loop"); return }
+        stage.add(TeamArt.loop(strip, during: seconds), forKey: "loop")
     }
 
     /// Without a session, he waves at your click, and is himself again.
@@ -241,6 +235,41 @@ final class TeamCell: NSView {
     }
     override func rightMouseDown(with e: NSEvent) { onMenu?() }
     override func accessibilityPerformPress() -> Bool { onClick?(); return true }
+}
+
+/// Another of the team, in his place beside the closed notch: the one whose session asks (see `Bot.updateStand`). The same
+/// picture as in the opened one, as small as him there.
+final class TeamGuest: NSView {
+    private let stage = CALayer()
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        stage.actions = ["contents": NSNull(), "contentsRect": NSNull(), "position": NSNull(), "bounds": NSNull()]
+        layer?.addSublayer(stage)
+        isHidden = true
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// His hand up, at that size, his feet at `feet`. A few seconds, then still: you may not be there.
+    func raise(_ h: Hero, unit: CGFloat, feet: CGPoint, moving: Bool) {
+        guard let strip = TeamArt.strip(h, .wait, pixel: false) else { return }
+        let k = unit / TeamArt.unit, size = NSSize(width: TeamArt.size.width * k, height: TeamArt.size.height * k)
+        frame = NSRect(x: feet.x - size.width / 2, y: feet.y - TeamArt.feet * k, width: size.width, height: size.height)
+        stage.frame = bounds
+        stage.contents = strip.image
+        stage.contentsRect = CGRect(x: 0, y: 0, width: 1 / CGFloat(strip.count), height: 1)
+        stage.removeAllAnimations()
+        if moving, strip.count > 1 { stage.add(TeamArt.loop(strip, during: 8), forKey: "loop") }
+        isHidden = false
+    }
+
+    func leave() {
+        isHidden = true
+        stage.removeAllAnimations()
+        stage.contents = nil
+    }
 }
 
 /// A limit of your plan, or how full a session's context is: a ring and its figure.
@@ -430,10 +459,11 @@ final class NotchTeam {
         return c
     }
 
-    /// Back behind the notch, or beside it.
-    func close(animated: Bool) {
+    /// Back behind the notch, or beside it, as wide as the ear is now.
+    func close(ear width: CGFloat, animated: Bool) {
         guard isOpen, let s = spot else { return }
         isOpen = false
+        ear = width
         closedAt = CACurrentMediaTime() + (animated ? 0.24 : 0)
         window.ignoresMouseEvents = true
         cells.values.forEach { $0.play(false) }

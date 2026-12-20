@@ -101,6 +101,7 @@ check('discret : ni parole ni confettis', not b['parole'] and not b['confettis']
 
 story('balade'); WANDER = "Se balade sur l'écran"; bip.far(); calm(); bip('item', WANDER); check('activée', on(WANDER)); T, walks, end = [], 0, time.time() + 90
 while time.time() < end and walks < 2:
+    if bip('bot')['act'] == 'sleep': bip('pet'); bip.far()          # la nuit, il s'endort bien plus souvent : une caresse le réveille
     t = bip('track', 15, 1); walks += any(distance(a, b) > .3 for a, b in zip(t, t[1:])); T += t
 check('il se promène', walks >= 2, f'{walks} trajets'); check('toujours dans l’écran', all(X0 - 2 <= f[1] <= X1 + 2 and Y0 - 2 <= f[2] <= Y1 + 2 for f in T))
 end = time.time() + 60

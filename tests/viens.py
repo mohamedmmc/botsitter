@@ -11,7 +11,7 @@ def arrival(T): return max([b[0] for a, b in zip(T, T[1:]) if distance(a, b) > .
 def travel(T): return max(distance(T[0], f) for f in T)
 
 story('il court après la souris'); p = at(.85, .8); start = here(); T = call(p)
-check('il arrive sous la souris', under(p), f'{gap(start, here()):.0f} pt plus loin'); check('vite, mais on le voit courir', .9 < arrival(T) < 2.5, f'{arrival(T):.2f} s')
+check('il arrive sous la souris', under(p), f'{gap(start, here()):.0f} pt plus loin'); pace = travel(T) / arrival(T) / max(1050, (X1 - X0) * .7); check('vite, mais on le voit courir', .6 < pace < 1.1, f'{travel(T):.0f} pt en {arrival(T):.2f} s')
 check('il dit qu’on peut cliquer', info()['parole'].startswith('Clique, et'), info()['parole'])
 bip('mouse', p[0] - 40, p[1] - 50); check('la souris vient vers lui : il ne fuit pas', travel(bip('track', .6)) < 1)
 p = at(.3, .5); bip('mouse', *p); check('elle repart : il la suit', bool(until(lambda: under(p), 3)))

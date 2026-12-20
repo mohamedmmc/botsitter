@@ -175,7 +175,7 @@ final class TeamCell: NSView {
 
     /// Without a session, he waves at your click, and is himself again.
     func wave() {
-        guard let m = member, m.scene == .rest, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard let m = member, m.scene == .rest else { return }
         var hello = m
         hello.scene = .done
         show(hello)

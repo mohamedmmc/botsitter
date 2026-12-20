@@ -69,7 +69,7 @@ struct English: Texts {
     let contextShort = "Context"
     func sessions(_ n: Int) -> String { "\(n) Claude session\(n > 1 ? "s" : "")" }
     func workingSessions(_ working: Int, of total: Int) -> String {
-        working == total ? "\(total) sessions" : "\(working) of \(total) sessions"
+        working == total ? "\(total) sessions" : "\(working) of \(total)"
     }
     let claudeWorking = "Claude is working"
     let claudeNeedsYou = "Claude needs you"

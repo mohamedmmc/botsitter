@@ -1511,7 +1511,7 @@ final class Bot: NSObject {
 
     /// A click on one of them opens his session; on him alone, he waves.
     private func teamClicked(_ id: String) {
-        if id.isEmpty { team.cells[id]?.wave() } else { onSessionClick?(id) }
+        if !id.isEmpty { onSessionClick?(id) } else if !reduceMotion { team.cells[id]?.wave() }
     }
 
     /// Taken by hand out of the opened notch, as from beside it: himself only.

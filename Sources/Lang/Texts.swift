@@ -129,7 +129,7 @@ protocol Texts {
     var waitsForYou: String { get }          // the opened notch, under a session that needs you
     var contextShort: String { get }         // there too, under the ring of its context
     func sessions(_ n: Int) -> String        // "2 Claude sessions"
-    func workingSessions(_ working: Int, of total: Int) -> String   // after "Claude is working": "3 sessions", "1 of 3 sessions"
+    func workingSessions(_ working: Int, of total: Int) -> String   // after "Claude is working": "3 sessions", "1 of 3" (the menu is narrow)
     var claudeWorking: String { get }
     var claudeNeedsYou: String { get }
 

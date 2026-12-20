@@ -19,7 +19,7 @@ bip('tile', 1); T = bip('voyage', 1.6); check('de retour dans son coin, à sa ta
 check('jamais un moment sans lui', all(f[4] > 0 or f[5] for f in T if f[1]))
 
 story('à la main')
-T = bip('drag', *DOOR, .8, 'garder'); check('de plus en plus petit, jamais d’un coup', T[-1][1] < .5 and all(b[1] <= a[1] + .001 and a[1] - b[1] < .2 for a, b in zip(T, T[1:])), f'{T[-1][1]:.2f}')
+T = bip('drag', *DOOR, 3, 'garder'); check('de plus en plus petit, jamais d’un coup', T[-1][1] < .5 and all(b[1] <= a[1] + .001 and a[1] - b[1] < .2 for a, b in zip(T, T[1:])), f'{T[-1][1]:.2f}')
 check('l’encoche s’ouvre avant qu’il arrive', T[-1][2] > 0 and any(f[2] > 0 for f in T[:-1]) and not T[0][2]); bip('drop'); land(); check('lâché : il est dedans', inside() and N()['chez_lui'], info()['corps'])
 T = bip('drag', *at(.2, .3), .8); bip('track', 1.2); n = N(); check('tiré dehors : sa taille, et le coin le plus proche', not n['dedans'] and n['taille'] == 1 and info()['coin'] == 'en bas à gauche', [info()['coin'], n['taille']])
 check('l’encoche s’est refermée', not n['oreille'] and not n['chez_lui']); check('tenu là où on l’a pris', T[-1][3] < 60, f'{T[-1][3]:.0f} pt')

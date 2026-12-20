@@ -114,7 +114,7 @@ func run(_ c: [String]) -> Any {
         guard let b = stack.tBubble(c[2]), let (v, r) = b.tTarget(c[1]) else { return "absent" }
         return click(v, r)
     case "clickmark": guard let m = bot.tMark else { return "absente" }; return click(m.tDisc, m.tDisc.bounds)
-    case "press": tMouse = CGPoint(x: Double(c[1])!, y: Double(c[2])!); tClicked = CACurrentMediaTime(); return "ok"     // un clic ailleurs que sur lui
+    case "clickat": tMouse = CGPoint(x: Double(c[1])!, y: Double(c[2])!); tClicked = CACurrentMediaTime(); return "ok"     // un clic ailleurs que sur lui
     case "pet":
         guard over() else { return "ne prend pas la souris" }
         tClicked = CACurrentMediaTime()

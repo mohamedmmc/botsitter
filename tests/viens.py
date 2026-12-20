@@ -25,8 +25,8 @@ call(at(.5, .5)); check('l’astuce n’est plus répétée', not info()['parole
 
 story('un clic ailleurs : pareil')
 for name, p in (('en haut à gauche', at(.3, .8)), ('en bas à droite', at(.7, .35))):
-    call(p); ok = under(p); bip('press', p[0] + 45, p[1] + 10); T = bip('track', 1.2); check(name, ok and info()['coin'] == name and arrival(T) < .9, f'{info()["coin"]}, {arrival(T):.2f} s')
-bip('mouse', *at(.1, .9)); bip('tile', 0); bip('track', .5); bip('press', *at(.1, .9)); T = bip('track', 1.2); check('en pleine course aussi', travel(bip('track', .5)) < 1 and info()['act'] != 'walk', info()['coin'])
+    call(p); ok = under(p); bip('clickat', p[0] + 45, p[1] + 10); T = bip('track', 1.2); check(name, ok and info()['coin'] == name and arrival(T) < .9, f'{info()["coin"]}, {arrival(T):.2f} s')
+bip('mouse', *at(.1, .9)); bip('tile', 0); bip('track', .5); bip('clickat', *at(.1, .9)); T = bip('track', 1.2); check('en pleine course aussi', travel(bip('track', .5)) < 1 and info()['act'] != 'walk', info()['coin'])
 bip('corner', 'bas-droite'); bip('track', 1)
 
 story('sans clic, il rentre'); den = here(); corner = info()['coin']; call(at(.5, .5)); t = time.time()

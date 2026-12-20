@@ -397,7 +397,7 @@ final class Bot: NSObject {
     /// few words, once in 10 minutes (out of a visit of yours, you know already).
     private var lastHideHint: Double = -.infinity
     /// A smooth move with legs still (into hiding, a peek, back out, thrown into his corner).
-    private var slide: (from: CGPoint, to: CGPoint, start: Double, duration: Double, easeOut: Bool)?
+    private var slide: (from: CGPoint, to: CGPoint, start: Double, duration: Double, easeOut: Bool, holds: Bool)?
     private var dodgeWalk = false           // on his way to `dodge`: arriving does not move his home
     private var dodgeSpeed: CGFloat = 0
     /// When he last moved aside from his corner (for `GET /state`).
@@ -1580,12 +1580,15 @@ final class Bot: NSObject {
 
     /// Moves him smoothly to `p`, legs still (slipping behind an edge, peeking, popping back out). `easeOut`:
     /// he starts fast and settles, as when thrown into his corner.
-    private func slideTo(_ p: CGPoint, _ duration: Double, _ now: Double, easeOut: Bool = false) {
-        slide = (pos, p, now, reduceMotion ? 0.001 : duration, easeOut)
+    /// `holds`: stops where it is while your pointer is on one of his bubbles. A peek begun just as it got there would take
+    /// the bubble away from under it, and the pointer, left beside him, would call him out.
+    private func slideTo(_ p: CGPoint, _ duration: Double, _ now: Double, easeOut: Bool = false, holds: Bool = false) {
+        slide = (pos, p, now, reduceMotion ? 0.001 : duration, easeOut, holds)
     }
 
     private func updateSlide(_ now: Double) {
         guard let s = slide else { return }
+        if s.holds, bubbleHovered { slide?.start += tickGap; return }
         let k = CGFloat(min(1, (now - s.start) / s.duration))
         let e = s.easeOut ? 1 - (1 - k) * (1 - k) * (1 - k) : k * k * (3 - 2 * k)
         pos = CGPoint(x: s.from.x + (s.to.x - s.from.x) * e, y: s.from.y + (s.to.y - s.from.y) * e)
@@ -2823,9 +2826,9 @@ final class Bot: NSObject {
             } else if slide == nil {
                 if needed || welcome {
                     // (Not from under your pointer either: his bubbles would go with him.)
-                    if !peekOut, !bubbleHovered { peekOut = true; slideTo(hidePoint(h, peek: true), 0.2, now) }
+                    if !peekOut, !bubbleHovered { peekOut = true; slideTo(hidePoint(h, peek: true), 0.2, now, holds: true) }
                 } else if hideNap {
-                    if peekOut { peekOut = false; slideTo(hidePoint(h, peek: false), 0.28, now) }
+                    if peekOut { peekOut = false; slideTo(hidePoint(h, peek: false), 0.28, now, holds: true) }
                 } else if now >= peekNext, bubbleHovered || hoverStart != nil {
                     peekNext = now + 0.3        // his bubbles go with him: not from under your pointer, nor as it calls him
                 } else if now >= peekNext, !peekOut, !peekCheer, unseen || quietReason(now) != nil {
@@ -2833,7 +2836,7 @@ final class Bot: NSObject {
                     peekNext = now + 2
                 } else if now >= peekNext {
                     peekOut.toggle()
-                    slideTo(hidePoint(h, peek: peekOut), peekOut ? 0.2 : 0.28, now)
+                    slideTo(hidePoint(h, peek: peekOut), peekOut ? 0.2 : 0.28, now, holds: true)
                     if peekOut {
                         peekNext = now + .random(in: Self.peekFor)
                         nextLookChange = 0

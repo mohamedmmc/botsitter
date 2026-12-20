@@ -30,12 +30,12 @@ tell(2, 'UserPromptSubmit', DONE, SHOP, prompt='a'); tell(2, 'Stop', DONE, SHOP,
 tell(1, 'UserPromptSubmit', BUG, SHOP, prompt='a')
 tell(1, 'PreToolUse', BUG, SHOP, tool_name='Edit', tool_use_id='t1', tool_input=dict(file_path=f'/tmp/{SHOP}/{CART}', old_string='a', new_string='b'))
 tell(0, 'UserPromptSubmit', PAGE, SHOP, prompt='a')
-until(lambda: (bip.row(sid(2)) or {}).get('mode') == 'orb', 20)      # le résumé de la session finie s'est replié en ✓
+until(lambda: len(bip('rows')['ordre']) == 3 and not bip('rows')['mot'] and not bip('bot')['parole'], 20)      # le résumé de la session finie s'est replié en ✓, et Bip se tait
 p = subprocess.Popen(['/bin/bash', HOME + '/.bip/bip-hook.sh', 'ask', '30'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=ENV)
 p.stdin.write(says(0, 'PermissionRequest', PAGE, SHOP, tool_name='Bash', tool_input=dict(command='npm test'))); p.stdin.close()
 bip.ready(sid(0)); time.sleep(1.6)
 camera(f'photo {OUT}/carte.png')
-bip('click', 'allow', sid(0)); p.wait(10); time.sleep(1.5)
+bip('click', 'allow', sid(0)); p.wait(10); bip.far(); time.sleep(1.5)      # répondue, elle rejoint les autres au-dessus de sa tête
 camera('fond 0 0 500 400 222'); bip.far(); bip('hover', sid(1)); time.sleep(1.5); camera(f'photo {OUT}/bulle.png')
 bip.far(); bip('menulive', 1); camera('fond 0 218 500 400')
 t = threading.Thread(target=lambda: bip('menulive', 5)); t.start(); time.sleep(1.4); camera(f'photo {OUT}/menu.png menu'); t.join()

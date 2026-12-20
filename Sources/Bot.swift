@@ -775,7 +775,7 @@ final class Bot: NSObject {
         for m in models where stack.order.contains(m.id) { states[m.id] = m.state }
         let changed = states.contains { bubbleStates[$0.key] != $0.value }
         bubbleStates = states
-        if changed { glanceAt(bubbleSide * 0.9, roomBelow ? 0.3 : -0.3, CACurrentMediaTime()) }
+        if changed { glanceAt(bubblesAt.x, bubblesAt.y, CACurrentMediaTime()) }
     }
 
     /// New desktop. After a swipe he was already running: the slide is over, he brakes. Keyboard, Dock or
@@ -1052,6 +1052,11 @@ final class Bot: NSObject {
             pos = c
         }
         requestCheck("taille ou écran", after: 0.6)
+    }
+
+    /// Where he looks to see his bubbles: up, gathered over his head; on their side, in a column.
+    private var bubblesAt: (x: CGFloat, y: CGFloat) {
+        stack.gathered ? (bubbleSide * 0.35, -0.9) : (bubbleSide * 0.9, roomBelow ? 0.3 : -0.3)
     }
 
     /// In a top corner (or hanging from the top edge) his bubbles have their room below him, not above.
@@ -1511,18 +1516,22 @@ final class Bot: NSObject {
         return CGPoint(x: h.door.x, y: h.edge - (peek ? b.top.peek : b.top.wait) * u)
     }
 
-    /// Hidden behind an edge, what shows of him there, for his bubbles to gather around it (in his window, where it is
-    /// the same as he waits and as he peeks). Faded in his corner, he is all there: they stay beside him.
-    private var perch: Perch? {
-        guard hiding, let h = hide, !h.fades else { return nil }
-        let s = winSize, below = roomBelow, foot = areaY + feetPad, wait = hidePoint(h, peek: false)
-        let half = (h.dir.x != 0 ? build.flank : build.skull) * unit
-        // On the screen as he waits, and in his window.
-        var area = screen(for: h.door).visible.offsetBy(dx: -(wait.x - s.width / 2).rounded(), dy: -(wait.y - foot).rounded()).insetBy(dx: 2, dy: 2)
-        if below, area.maxY > s.height - 1 { area.size.height = s.height - 1 - area.minY }
-        if !below, area.minY < 1 { area = NSRect(x: area.minX, y: 1, width: area.width, height: area.maxY - 1) }
-        return Perch(dir: h.dir, body: NSRect(x: s.width / 2 - half, y: foot, width: 2 * half, height: build.head * unit),
-                     round: 3 * unit, area: area, side: bubbleSide, downward: below)
+    /// What his bubbles gather around, in his window. His head, wherever he stands (or is on his way to: they are there
+    /// before him), faded in his corner too. Hidden behind an edge, what shows of him there, the same as he waits and as
+    /// he peeks. At your heels ("Come here"), over the pointer, which stands on his head: your click is not for them.
+    private var perch: Perch {
+        let s = winSize, below = roomBelow, foot = areaY + feetPad, head = build.head * unit
+        let clear = chase == nil ? head * 1.02 + 3 : underPointer * unit + 6        // (1.02: as he breathes in)
+        let behind = hiding ? hide.flatMap { $0.fades ? nil : $0 } : nil
+        let vf = screen(for: behind?.door ?? slide?.to ?? anchor).visible
+        let at = behind.map { hidePoint($0, peek: false) } ?? clamp(slide?.to ?? pos, vf)
+        let dir = behind?.dir ?? CGPoint(x: 0, y: -1)
+        let half = (dir.x != 0 ? build.flank : build.skull) * unit
+        // On the screen as he stands or waits there, and in his window.
+        let area = vf.offsetBy(dx: -(at.x - s.width / 2).rounded(), dy: -(at.y - foot).rounded()).insetBy(dx: 2, dy: 2)
+            .intersection(NSRect(origin: .zero, size: s).insetBy(dx: 1, dy: 1))
+        return Perch(dir: dir, body: NSRect(x: s.width / 2 - half, y: foot, width: 2 * half, height: head), round: (behind == nil ? 4 : 3) * unit,
+                     area: area, side: bubbleSide, downward: below, clear: behind == nil ? foot + clear : nil)
     }
 
     /// Startled, a look down at what he was covering, a little bow, then off to `p` (see `.oops`), and
@@ -1842,6 +1851,8 @@ final class Bot: NSObject {
     }
     /// What the window has grown by for the column of bubbles (cards stacked up), in steps of 40 points.
     private var columnExtra: CGFloat = 0
+    /// The bottom of his speech bubble over his head (infinite: none there).
+    private var speechBottom: CGFloat = .infinity
     /// For `GET /state` (`colonne`): the room the column has on screen, what the window grew by, folded cards.
     var columnState: [String: Any] {
         ["en_arc": stack.gathered, "place_ecran_pt": stack.room < 1e6 ? Int(stack.room) : -1, "fenetre_agrandie_pt": Int(columnExtra),
@@ -1945,9 +1956,9 @@ final class Bot: NSObject {
     }
 
     /// Where the column of bubbles starts in the window: beside him, but never outside the visible area `vf`.
-    /// (Gathered around him behind an edge, his bubbles go with him all the way: see `perch`.)
+    /// (Gathered around him, his bubbles go with him all the way: see `perch`. Not a card beside him.)
     private func columnY(_ vf: NSRect, _ below: Bool) -> CGFloat {
-        if stack.gathered { return (areaY + feetPad + (below ? build.head * unit : 4)).rounded() }
+        if stack.gathered, stack.aside.isEmpty { return (areaY + feetPad + (below ? build.head * unit : 4)).rounded() }
         return (below ? min(areaY + feetPad + build.head * unit, vf.maxY - window.frame.minY - 6)
             : max(areaY + feetPad + 4, vf.minY - window.frame.minY + 6)).rounded()
     }
@@ -1968,9 +1979,11 @@ final class Bot: NSObject {
         ScreenGeometry.screen(at: p) ?? NSScreen.main ?? NSScreen.screens[0]
     }
 
+    /// Where he may stand on a stroll: whole on the screen, with room over his head for his bubbles and for a card beside
+    /// him, as in a top corner (`cornerBounds`).
     private func clamp(_ p: CGPoint, _ vf: NSRect) -> CGPoint {
         let minX = vf.minX + build.half * unit + 4, maxX = vf.maxX - build.half * unit - 4
-        let minY = vf.minY + feetPad + 2, maxY = vf.maxY - (10 + build.up) * unit
+        let minY = vf.minY + feetPad + 2, maxY = cornerBounds(vf).maxY
         return CGPoint(x: min(max(p.x, minX), max(minX, maxX)),
                        y: min(max(p.y, minY), max(minY, maxY)))
     }
@@ -1989,8 +2002,9 @@ final class Bot: NSObject {
         if moved > 0.5 { lastMouseMove = now }
         mouse = m
         // Hiding, the bit of him that shows lets every click through to what is under it, as all of him does when he
-        // is faded in his corner. (The pointer calls him out of there another way: see `isCalled`.)
-        let over = !hiding && !filmAway && spriteRect.insetBy(dx: -2, dy: -2).contains(m)
+        // is faded in his corner. (The pointer calls him out of there another way: see `isCalled`.) On one of his
+        // bubbles, gathered close around him, the pointer is there for the bubble.
+        let over = !hiding && !filmAway && !bubbleHovered && spriteRect.insetBy(dx: -2, dy: -2).contains(m)
 
         // Session bubbles grow on the side with more room, and go with him even past an edge (see `placeWindow`).
         let a = anchor
@@ -2001,7 +2015,7 @@ final class Bot: NSObject {
         let vfa = screen(for: a).visible
         let below = roomBelow
         stack.downward = below
-        // Hidden behind an edge, they gather around what shows of him, as fast as he slips there (see `slideTo`).
+        // They gather around him; as he slips behind an edge or comes out, as fast as he does (see `slideTo`).
         stack.gather(around: perch, length: reduceMotion ? 0 : 0.28)
         // In 3D, the bubbles start past what he draws on their side (`Bip3D.tightSide`), and their column curves
         // in towards his head only as far as that.
@@ -2066,6 +2080,8 @@ final class Bot: NSObject {
         updateBrain(now, dt)
         if roomBelow != wasRoomBelow {      // top corner or upside down: Bip at the top of his window, bubbles below
             wasRoomBelow = roomBelow
+            // (His window turns around him, and his bubbles stay where they are on the screen.)
+            stack.shift((roomBelow ? 1 : -1) * (winSize.height - areaSize.height))
             layout3D()
             lastSig = nil
         }
@@ -2080,6 +2096,8 @@ final class Bot: NSObject {
         fitColumn(now, vfa, below: below)
         updateDeskRun(now, dt)
         updateLookUp(now, dt)
+        // Nothing he draws goes under the glass over his head, his words or his bubbles, as long as he stays below it.
+        bip3D?.ceiling = hanging ? .infinity : min(speechBottom, stack.arcBottom ?? .infinity) - areaY - 2
         // Tucked in behind the edge, only a sliver of him shows: one look at his pose a second is plenty there.
         let tucked = hiding && !faded && !peekOut && slide == nil && now - lastMoving > 0.3
         if !unseen, !tucked || now - last3D >= 1 { update3D(now) }
@@ -2500,8 +2518,11 @@ final class Bot: NSObject {
         running = Double.random(in: 0...1) < 0.12
     }
 
+    /// How far under the pointer he stands, come to it: the top of his head just below it.
+    private var underPointer: CGFloat { 11 + build.up }
+
     private func cursorSpot() -> CGPoint {
-        clamp(CGPoint(x: mouse.x, y: mouse.y - (11 + build.up) * unit), screen(for: mouse).visible)
+        clamp(CGPoint(x: mouse.x, y: mouse.y - underPointer * unit), screen(for: mouse).visible)
     }
 
     private func visitCursor(_ now: Double, run: Bool) {
@@ -3003,7 +3024,7 @@ final class Bot: NSObject {
         if let g = glance {                                     // a quick look at a bubble, at the screen
             if now >= g.until { glance = nil } else if act == .idle || act == .look { tx = g.x; ty = g.y }
         }
-        if act == .code, now < cheerUntil { tx = bubbleSide * 0.9; ty = roomBelow ? 0.3 : -0.3 }   // at its bubble
+        if act == .code, now < cheerUntil { (tx, ty) = bubblesAt }   // at its bubble
         if feeling == .sulk { tx = sulkDir; ty = -0.3 }        // not looking at you
         if feeling == .dizzy { tx = CGFloat(sin(now * 3)) * 0.6; ty = CGFloat(cos(now * 3)) * 0.4 }
         // Hiding: turned towards the screen. Peeking out, he glances around, or at the pointer when it is near.
@@ -3319,14 +3340,14 @@ final class Bot: NSObject {
             }
             let f = speechSpot ?? headSpeech(SpeechPill.size(b.text), lift: act == .dance ? 0 : lift)     // (a dance: still)
             if speech.frame != f { speech.frame = f }
-            // Beside him instead, it starts lower than his head's top: then nothing is cut.
-            bip3D?.ceiling = hanging ? .infinity : f.minY - areaY - 2
+            // Beside him instead, it is past what the 3D draws.
+            speechBottom = f.maxX <= cx - build.half * u || f.minX >= cx + build.half * u ? .infinity : f.minY
             let a = bubbleAlpha(now)
             if abs(speech.alphaValue - a) > 0.01 { speech.alphaValue = a }
             if speech.isHidden { speech.isHidden = false }
         } else {
             if !speech.isHidden { speech.isHidden = true }
-            bip3D?.ceiling = .infinity
+            speechBottom = .infinity
             shownBubble = nil
         }
     }
@@ -3342,11 +3363,17 @@ final class Bot: NSObject {
         let vf = screen(for: anchor).visible, ox = window.frame.minX, top = vf.maxY - window.frame.minY - 4
         if y + size.height > top {
             y = top - size.height
-            // Past what the 3D draws on that side: nothing moves under the glass there either.
-            x = cx + bubbleSide * max(build.half * u + 8, (bip3D?.reach(bubbleSide) ?? 0) + 4) - (bubbleSide < 0 ? size.width : 0)
+            x = besideHim(size.width)
         }
         x = max(vf.minX - ox + 6, min(x, vf.maxX - ox - 6 - size.width))
         return NSRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+    }
+
+    /// Where something `width` wide starts, beside him: past what the 3D draws on that side, so that nothing moves under
+    /// its glass.
+    private func besideHim(_ width: CGFloat) -> CGFloat {
+        let past = max(build.half * unit + 8, (bip3D?.reach(bubbleSide) ?? 0) + 4)
+        return (view.bounds.width / 2).rounded() + bubbleSide * past - (bubbleSide < 0 ? width : 0)
     }
 
     /// His words never come over his session bubbles, which would hide them. In the way: above his head all the
@@ -3361,11 +3388,12 @@ final class Bot: NSObject {
         func clear(_ f: NSRect) -> Bool { !rows.contains { $0.insetBy(dx: -4, dy: -4).intersects(f) } }
         guard !clear(usual) else { return }
         let vf = screen(for: anchor).visible.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY).insetBy(dx: 6, dy: 4)
-        // Gathered around him: past their arc, on the side away from the edge he is behind.
+        // Gathered around him: past their arc, on the side away from the edge he is behind. In a top corner, where
+        // there is no room there, under it, beside him.
         if stack.gathered {
             let arc = rows.reduce(NSRect.null) { $0.union($1) }
             let over = NSRect(origin: CGPoint(x: usual.minX, y: arc.maxY + 6), size: size)
-            let under = NSRect(origin: CGPoint(x: usual.minX, y: arc.minY - 6 - size.height), size: size)
+            let under = NSRect(origin: CGPoint(x: hiding && !faded ? usual.minX : besideHim(size.width), y: arc.minY - 6 - size.height), size: size)
             speechSpot = (hanging ? [under, over] : [over, under]).first(where: vf.contains)
             return
         }

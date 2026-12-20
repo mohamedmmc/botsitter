@@ -42,7 +42,16 @@ bip('mouse', *at(.9, .2)); check('et reste là tant que tu n’as pas répondu',
 r = bip('click', 'allow', sid(1)); check('clic sur « Autoriser »', r == 'ok' and 'allow' in q.stdout.read(), r)
 check('répondu : il file dans un coin', bool(until(lambda: gap(here(), spot) > 100, 2)) and travel(bip('track', 1.5)) >= 0 and travel(bip('track', .5)) < 1, info()['coin'])
 
-story('autre chose demandé en route'); hook(1, 'SessionEnd', reason='other'); until(lambda: not bip.row(sid(1)), 5)
+story('ses bulles, pendant qu’il est à tes pieds')
+for i in (2, 3): hook(i, 'UserPromptSubmit', prompt='a')
+until(lambda: len(bip('rows')['ordre']) == 3, 5); p = at(.5, .5); call(p); B = bip('follow', .6)[-1]['b']
+check('en arc au-dessus de ta souris, aucune dessous : ton clic n’ouvre pas une session', under(p) and bip('rows')['arc'] and len(B) == 3 and all(b[1] > p[1] + 2 for b in B.values()) and not bip('rows')['mot'], [round(b[1] - p[1]) for b in B.values()])
+q = ask(2); check('une carte s’ouvre à côté de lui', bool(bip.card(sid(2)))); B = bip('follow', .6)[-1]['b']; check('les autres restent au-dessus de ta souris', under(p) and all(b[1] > p[1] + 2 for k, b in B.items() if k != sid(2)))
+x0, y0, x1, y1 = B[sid(2)]; bip('mouse', x0 + 6, y1 - 6); bip('track', .4); check('la souris dans un coin de la carte : elle est sur la carte, il reste là', under(p) and info()['act'] != 'walk', info()['act'])
+bip.ready(sid(2)); check('clic sur « Refuser »', bip('click', 'deny', sid(2)) == 'ok' and 'deny' in q.stdout.read()); bip('track', 2)
+for i in (2, 3): hook(i, 'SessionEnd', reason='other')
+
+story('autre chose demandé en route'); hook(1, 'SessionEnd', reason='other'); until(lambda: not bip('rows')['ordre'], 5)
 den = here(); call(at(.5, .5)); bip('tile', 1); check('« Danse » : de retour dans son coin, il danse', bool(until(lambda: info()['act'] == 'dance' and gap(here(), den) < 2, 3)), info()['act'])
 
 story('il se balade'); bip('item', "Se balade sur l'écran"); p = at(.5, .6); call(p); check('appelé, il vient aussi', under(p))

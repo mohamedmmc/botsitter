@@ -1280,8 +1280,12 @@ final class BubbleStack: NSView {
         let now = Date()
         // A bubble not yet in its place (its first tick, at the column's corner) is under no pointer.
         let onLabel = labelled.flatMap { bubbles[$0] != nil && label!.frame.contains(mouse) ? $0 : nil }
-        let hovered = onLabel ?? order.last { bubbles[$0].map { $0.placed && $0.frame.insetBy(dx: -3, dy: -3).contains(mouse) } ?? false }
-        let onMore = !overflow.isHidden && overflow.frame.contains(mouse)
+        // Gathered around him, only their discs count: the pointer between them and him is there for him.
+        func on(_ f: NSRect, _ margin: CGFloat) -> Bool {
+            gathered ? hypot(mouse.x - f.midX, mouse.y - f.midY) <= f.width / 2 + 1 : f.insetBy(dx: -margin, dy: -margin).contains(mouse)
+        }
+        let hovered = onLabel ?? order.last { bubbles[$0].map { $0.placed && on($0.frame, 3) } ?? false }
+        let onMore = !overflow.isHidden && on(overflow.frame, 0)
         hold(mouse, on: hovered ?? (onMore ? Self.more : nil), now)
         if let h = hovered, bubbles[h]?.mode == .card { openCard = h }      // the one you read stays open
         var changed = false
@@ -1461,9 +1465,11 @@ final class BubbleStack: NSView {
         if held { growZone() }
     }
 
-    /// The rows as they are, in this view's coordinates: where Bip's words must not go.
-    var rows: [NSRect] {
+    /// The bubbles and the « +N » as they are, in this view's coordinates.
+    var beads: [NSRect] {
         order.compactMap { bubbles[$0].map(\.target) }.filter { !$0.isEmpty } + (overflow.isHidden ? [] : [overflowPlace])
-            + (labelled == nil ? [] : [label!.target])
     }
+
+    /// The same, with the line open past the arc: where Bip's words must not go.
+    var rows: [NSRect] { beads + (labelled == nil ? [] : [label!.target]) }
 }

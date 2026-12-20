@@ -380,7 +380,10 @@ final class Bot: NSObject {
     private var visit: (hide: Hide, asked: Bool)?
     private var showUntil: Double = 0       // out to do what the menu asked: the end of it (see `fromMenu`)
     private var lastOver: Double = 0        // last time the pointer was on him
-    private var pointerSpeed: CGFloat = 0   // points per second, smoothed (a pointer passing by does not call him out)
+    private var calledFrom: CGPoint?        // out of hiding: where the pointer that called him was
+    private var wasAround = true            // hiding: the pointer was around him at the last tick (see `isCalled`)
+    /// Hiding: the pointer is around him without having come for him, since then (see `isCalled`).
+    private var uninvited: Double? = 0
     private var bubbleHovered = false       // the pointer is on one of his session bubbles
     private var checkHeld: String?          // a look under him waits: why (see `cardHold`)
     private var quietHide = false           // the next hiding needs no "I'm hiding" line
@@ -652,6 +655,7 @@ final class Bot: NSObject {
         let now = CACurrentMediaTime()
         if hiding, let h = hide {
             visit = (h, false)
+            calledFrom = nil
             lastOver = now
             leaveHiding(now, greet: false)
         }
@@ -1525,6 +1529,7 @@ final class Bot: NSObject {
     private func comeOut(_ now: Double) {
         guard let h = hide else { return }
         visit = (h, false)
+        calledFrom = mouse
         leaveHiding(now, greet: true)
     }
 
@@ -1537,10 +1542,10 @@ final class Bot: NSObject {
         if peekOut { peekNext = max(peekNext, now + 1.6) } else { peekNext = min(peekNext, now) }
     }
 
-    /// Hiding: how long the pointer must rest on him to call him out, and how fast it may move meanwhile
-    /// (points per second, smoothed) without being taken for a pointer passing by.
-    private static let callOutHover: Double = 0.5
-    private static let passingSpeed: CGFloat = 220
+    /// Hiding: how long the pointer must stay around him to call him out, moving or not (one passing by is gone
+    /// before), and how near him counts. One that had not come for him: longer, and on him (see `isCalled`).
+    private static let callTime = 0.25, uninvitedCallTime = 0.5
+    private static let callMargin: CGFloat = 16
     /// Hiding: how long he stays in between two peeks, and how long a peek lasts.
     private static let peekEvery = 3.0...6.0, peekFor = 1.3...2.4
 
@@ -1548,6 +1553,44 @@ final class Bot: NSObject {
     private func atScreenEdge(_ m: CGPoint) -> Bool {
         guard let f = NSScreen.screens.first(where: { NSMouseInRect(m, $0.frame, false) })?.frame else { return false }
         return min(m.x - f.minX, f.maxX - 1 - m.x, m.y - f.minY, f.maxY - 1 - m.y) <= 2
+    }
+
+    /// In a corner of the screen it is on: macOS may have a hot corner there.
+    private func atScreenCorner(_ m: CGPoint) -> Bool {
+        guard let f = NSScreen.screens.first(where: { NSMouseInRect(m, $0.frame, false) })?.frame else { return false }
+        return min(m.x - f.minX, f.maxX - m.x) <= 8 && min(m.y - f.minY, f.maxY - m.y) <= 8
+    }
+
+    /// Hiding behind an edge, is the pointer around him? Near the bit of him that shows, or between his bubbles and the
+    /// edge: what they take of the screen anyway. The edge itself counts: a pointer thrown at him stops there. On one
+    /// of his bubbles, it is there for the bubble; in the menu bar, for the menu bar.
+    private func isAround(_ m: CGPoint) -> Bool {
+        guard let h = hide, !h.fades, !bubbleHovered, m.y <= screen(for: h.door).visible.maxY, !atScreenCorner(m) else { return false }
+        if spriteRect.insetBy(dx: -Self.callMargin, dy: -Self.callMargin).contains(m) { return true }
+        guard stack.gathered, !stack.isHidden else { return false }
+        let o = window.frame.origin
+        return stack.beads.contains { bead in
+            let b = bead.offsetBy(dx: o.x, dy: o.y).insetBy(dx: -3, dy: -3)      // with the gap to the next one
+            let edge = h.dir.x != 0 ? NSRect(x: h.edge, y: b.minY, width: 1, height: b.height)
+                : NSRect(x: b.minX, y: h.edge, width: b.width, height: 1)
+            return b.union(edge).contains(m)
+        }
+    }
+
+    /// Hiding: does the pointer call him out? Yes as soon as it comes around him. Not if it was there already when he
+    /// hid or peeked out, nor if it drags something or clicks beside him: it has work there (a button, a scroll bar).
+    /// That one has to move onto him, off the edge, or to leave and come back.
+    private func isCalled(_ m: CGPoint, _ now: Double, pressed: Bool, dragging: Bool) -> Bool {
+        guard hiding, !filmAway else {
+            (wasAround, uninvited) = (true, now)
+            return false
+        }
+        let around = isAround(m)
+        defer { wasAround = around }
+        guard around else { uninvited = nil; return false }
+        if dragging || (pressed && !spriteRect.contains(m)) || (!wasAround && now - lastMouseMove > 0.2) { uninvited = now }
+        guard let since = uninvited else { return true }
+        return lastMouseMove > since && spriteRect.contains(m) && !atScreenEdge(m)
     }
 
     /// For checking: `/test/oups` looks under him now, `/test/pardon` as if his corner were covered (he moves
@@ -1843,14 +1886,10 @@ final class Bot: NSObject {
         let m = NSEvent.mouseLocation
         let moved = hypot(m.x - mouse.x, m.y - mouse.y)
         if moved > 0.5 { lastMouseMove = now }
-        if dt > 0 { pointerSpeed += (moved / dt - pointerSpeed) * min(1, dt / 0.12) }
         mouse = m
-        // Faded in his corner, he is not there for the pointer: clicks and hovering go to what is under him.
-        // Hiding past an edge, a pointer pressed against the screen's edge (scroll bars, window handles, hot
-        // corners) is not for him either; nor one on his bubbles, gathered close around him.
-        let over = !faded && !filmAway && spriteRect.insetBy(dx: -2, dy: -2).contains(m) && !(hiding && (atScreenEdge(m) || bubbleHovered))
-        // Hiding, the bit of him that shows lets every click through to what is under it.
-        let catches = over && !hiding
+        // Hiding, the bit of him that shows lets every click through to what is under it, as all of him does when he
+        // is faded in his corner. (The pointer calls him out of there another way: see `isCalled`.)
+        let over = !hiding && !filmAway && spriteRect.insetBy(dx: -2, dy: -2).contains(m)
 
         // Session bubbles grow on the side with more room, and go with him even past an edge (see `placeWindow`).
         let a = anchor
@@ -1882,7 +1921,7 @@ final class Bot: NSObject {
 
         // Something dragged from elsewhere passes near Bip: he fades away and lets the drop through.
         let pressed = NSEvent.pressedMouseButtons & 1 != 0
-        if pressed && !pressWasDown { pressOutside = !(catches || overBubble); pressStart = m }
+        if pressed && !pressWasDown { pressOutside = !(over || overBubble); pressStart = m }
         // A click elsewhere may bring another window (or page) forward: worth a look under him.
         if !pressed && pressWasDown && pressOutside && dodgeEnabled && !wander { content.clicked() }
         pressWasDown = pressed
@@ -1898,13 +1937,13 @@ final class Bot: NSObject {
         bodyAlpha = abs(bodyFade - bodyAlpha) < 0.004 ? bodyFade : bodyAlpha + (bodyFade - bodyAlpha) * min(1, dt * 8)
         if view.alphaValue != bodyAlpha { view.alphaValue = bodyAlpha }
 
-        hoverStart = (over && !isDragging && !foreignDrag) ? (hoverStart ?? now) : nil
-        // Hiding, only a pointer that lingers on him calls him out: one passing by on its way somewhere,
-        // or a button held down (a scroll bar dragged, say), starts the count again.
-        if hiding, hoverStart != nil, pressed || pointerSpeed > Self.passingSpeed { hoverStart = now }
-        if over { lastOver = now }
-        // Peeking past the edge: the pointer resting on him brings him back.
-        if hiding, let hs = hoverStart, now - hs >= Self.callOutHover { comeOut(now) }
+        let called = isCalled(m, now, pressed: pressed, dragging: foreignDrag)
+        hoverStart = ((over || called) && !isDragging && !foreignDrag) ? (hoverStart ?? now) : nil
+        if called, pressed { hoverStart = now }        // a button held down: the count starts once it is released
+        // Out of hiding, the pointer still where it called him from (against the edge, say) has not gone.
+        if over || called || (visit != nil && calledFrom.map { hypot(m.x - $0.x, m.y - $0.y) < 30 } ?? false) { lastOver = now }
+        // Hiding: the pointer that stays around him brings him back.
+        if called, let hs = hoverStart, now - hs >= (uninvited == nil ? Self.callTime : Self.uninvitedCallTime) { comeOut(now) }
         // Out to say hello: the pointer gone a moment, he looks whether his corner is still taken; not before his
         // hello is over, nor his sulk and the wave that forgives you (hidden again halfway, he never would).
         if let v = visit, !v.asked, hoverStart == nil, now - lastOver > 1.5, !isDragging, act != .dragged,
@@ -1974,7 +2013,7 @@ final class Bot: NSObject {
         }
 
         // Only catch clicks when the pointer is on the bot itself.
-        let wantMouse = !film && (((catches || overBubble) && !foreignDrag) || isDragging || mouseIsDown)
+        let wantMouse = !film && (((over || overBubble) && !foreignDrag) || isDragging || mouseIsDown)
         if window.ignoresMouseEvents == wantMouse { window.ignoresMouseEvents = !wantMouse }
 
         pointerNear = spriteRect.insetBy(dx: -160, dy: -160).contains(m)
@@ -2643,8 +2682,8 @@ final class Bot: NSObject {
                     if !peekOut, !bubbleHovered { peekOut = true; slideTo(hidePoint(h, peek: true), 0.2, now) }
                 } else if hideNap {
                     if peekOut { peekOut = false; slideTo(hidePoint(h, peek: false), 0.28, now) }
-                } else if now >= peekNext, bubbleHovered {
-                    peekNext = now + 0.3        // his bubbles go with him: not from under your pointer
+                } else if now >= peekNext, bubbleHovered || hoverStart != nil {
+                    peekNext = now + 0.3        // his bubbles go with him: not from under your pointer, nor as it calls him
                 } else if now >= peekNext, !peekOut, !peekCheer, unseen || quietReason(now) != nil {
                     // Quiet mode (see `quietReason`) or nobody to see him (screen locked or asleep): the next peek waits.
                     peekNext = now + 2

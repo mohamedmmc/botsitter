@@ -65,6 +65,8 @@ struct English: Texts {
     func portBusy(_ port: UInt16) -> String { "Claude Code: can't connect (port \(port) in use?)" }
     let portBusyNote = "Another app is using it, maybe a second Botsitter. Quit it, then open Botsitter again."
     let noSession = "No Claude session"
+    let waitsForYou = "Needs you"
+    let contextShort = "Context"
     func sessions(_ n: Int) -> String { "\(n) Claude session\(n > 1 ? "s" : "")" }
     func workingSessions(_ working: Int, of total: Int) -> String {
         working == total ? "\(total) sessions" : "\(working) of \(total) sessions"

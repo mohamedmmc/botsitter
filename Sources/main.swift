@@ -48,6 +48,11 @@ if let i = args.firstIndex(of: "--teleport"), i + 1 < args.count {
     Teleport.sheet(to: args[i + 1], args.dropFirst(i + 2).lazy.compactMap(Hero.init(rawValue:)).first ?? .bip, pixel: args.contains("pixel"))
     exit(0)
 }
+if let i = args.firstIndex(of: "--team"), i + 1 < args.count {
+    let who = args.dropFirst(i + 2).compactMap(Hero.init(rawValue:))
+    TeamArt.render(to: args[i + 1], who.isEmpty ? Hero.allCases : who)
+    exit(0)
+}
 if let i = args.firstIndex(of: "--art"), i + 1 < args.count {
     SetupArt.render(to: args[i + 1])
     exit(0)

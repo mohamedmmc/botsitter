@@ -76,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.bot.updateSessions(self.link.bubbleModels)
         }
         bot.onSessionClick = { [weak self] id in self?.link.openFromBubble(id) }
+        bot.contextOf = { [weak self] id in self?.link.context(of: id) }
         bot.onSessionAnswer = { [weak self] id, ask, allow in self?.link.answer(sessionID: id, ask: ask, allow: allow) }
         bot.onAlertClick = { [weak self] in self?.link.openMostRelevant() }
         watchTermination()

@@ -109,7 +109,7 @@ When he's in your way, he tucks himself behind the edge of the screen and peeks 
 
 To call him: click his icon in the menu bar, then **Come here**. He runs after your pointer: click anywhere and he leaps into the nearest corner.
 
-On a Mac with a notch, he can also live in there, tiny: choose **Notch** in the same menu, or carry him up to it. Pull him out to have him back.
+On a Mac with a notch, he can also live in there, tiny: choose **Notch** in the same menu, or carry him up to it. Point at him and the notch opens: one character per session, and what each one is doing. Pull him out to have him back.
 </details>
 
 <details>

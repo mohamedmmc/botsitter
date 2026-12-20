@@ -31,6 +31,18 @@ extension Bot {
     var tBody: Double { Double(view.alphaValue) }
     var tBeam: Bool { beam != nil }
     var tStage: Bool { beam?.stage?.isVisible == true }
+    /// L'encoche ouverte : sa place, et chacun de l'équipe.
+    var tTeam: [String: Any] {
+        func r(_ f: NSRect) -> [Double] { [f.minX, f.minY, f.maxX, f.maxY].map(Double.init) }
+        return ["ouverte": opened != nil, "toute": opened?.all ?? false, "choisi": opened?.chosen ?? "", "cadre": r(team.frame), "fenetre": team.window.isVisible,
+                "prend": !team.window.ignoresMouseEvents, "jauges": opened.map { $0.all ? figures($0.chosen).map { [$0.name, $0.value] } : [] } ?? [],
+                "plus": team.more.isHidden ? "" : "+\(stack.extra)",
+                "equipe": team.cells.mapValues { c in
+                    ["perso": c.member?.hero.rawValue ?? "", "scene": c.member?.scene.rawValue ?? "", "nom": c.member?.name ?? "", "ligne": c.member?.line ?? "", "joue": c.playing,
+                     "place": r(c.window?.convertToScreen(c.convert(c.bounds, to: nil)) ?? .zero)] as [String: Any] }]
+    }
+    func tCell(_ id: String) -> TeamCell? { team.cells[id == "seul" ? "" : id] }
+    var tMore2: MorePill { team.more }
     func tReduce(_ on: Bool) { setReduceMotion(on) }
     func tFull(_ app: String?) { fullScreenApp = app }
     func tVideo(_ on: Bool) { video.tSet(on) }

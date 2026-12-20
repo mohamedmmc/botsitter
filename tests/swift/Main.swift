@@ -169,6 +169,30 @@ func run(_ c: [String]) -> Any {
         return r
     case "drop": tPressed = 0; tClicked = CACurrentMediaTime(); w.sendEvent(event(.leftMouseUp, w.convertPoint(fromScreen: tMouse), w)); return "ok"
     case "notch": return bot.notchState.merging(["taille": bot.tShrink, "oreille": bot.tEar, "bulles": !stack.isHidden, "niveau": w.level.rawValue, "alpha": bot.tBody]) { $1 }
+    case "limits": ClaudeUsage.shared.pretend(c[1]); return ClaudeUsage.shared.limits.count      // celles-ci, sans demander à personne
+    case "team": return bot.tTeam
+    case "teamhover":           // la souris sur l'un d'eux (« seul » : lui, sans session)
+        guard let c = bot.tCell(c[1]) else { return "absent" }
+        tMouse = c.window!.convertPoint(toScreen: c.convert(NSPoint(x: c.bounds.midX, y: 60), to: nil)); return "ok"
+    case "teamclick":
+        if c[1] == "more" { var r = ""; let n = menuOpened { r = click(bot.tMore2, bot.tMore2.bounds) }; return "\(r), menu de \(n) lignes" }
+        guard let v = bot.tCell(c[1]) else { return "absent" }; return click(v, NSRect(x: 40, y: 40, width: 30, height: 30))
+    case "teamdrag":            // pris dans l'encoche ouverte, mené jusqu'en c[2], c[3], puis lâché : le menait-on ?
+        guard let v = bot.tCell(c[1]), let vw = v.window else { return "absent" }
+        let from = vw.convertPoint(toScreen: v.convert(NSPoint(x: v.bounds.midX, y: 60), to: nil)), to = CGPoint(x: Double(c[2])!, y: Double(c[3])!)
+        func send(_ t: NSEvent.EventType) { vw.sendEvent(event(t, vw.convertPoint(fromScreen: tMouse), vw)) }
+        tMouse = from
+        guard spin(2, until: { !vw.ignoresMouseEvents }) else { return "ne prend pas la souris" }
+        tPressed = 1; tClicked = CACurrentMediaTime(); send(.leftMouseDown)
+        var held = 0.0
+        for i in 1...40 {
+            tMouse = CGPoint(x: from.x + (to.x - from.x) * Double(i) / 40, y: from.y + (to.y - from.y) * Double(i) / 40)
+            send(.leftMouseDragged); _ = spin(1 / 60.0)
+            held = hypot(bot.tPos.x - tMouse.x, bot.tPos.y - tMouse.y)
+        }
+        let was = bot.inNotch
+        _ = spin(0.15); send(.leftMouseUp); tPressed = 0; tClicked = CACurrentMediaTime()
+        return was ? "resté" : held
     case "voyage":              // pendant c[1] secondes : [t, en téléportation, dans l'encoche, oreille, lui visible, son image visible]
         var r: [[Double]] = []
         let t0 = CACurrentMediaTime()

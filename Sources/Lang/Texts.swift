@@ -126,6 +126,8 @@ protocol Texts {
     func portBusy(_ port: UInt16) -> String
     var portBusyNote: String { get }         // what to do about it
     var noSession: String { get }
+    var waitsForYou: String { get }          // the opened notch, under a session that needs you
+    var contextShort: String { get }         // there too, under the ring of its context
     func sessions(_ n: Int) -> String        // "2 Claude sessions"
     func workingSessions(_ working: Int, of total: Int) -> String   // after "Claude is working": "3 sessions", "1 of 3 sessions"
     var claudeWorking: String { get }

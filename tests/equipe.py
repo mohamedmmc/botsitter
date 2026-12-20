@@ -1,0 +1,57 @@
+"""L’encoche ouverte : un personnage par session, le détail de celle qu’on survole, et ses questions répondues là."""
+from lib import *
+
+home(); bip = Bip(ENCOCHE='dedans'); X0, Y0, X1, Y1 = bip.settled(); bip.far(); info = lambda: bip('bot'); T = lambda: bip('team'); MID = (X0 + X1) / 2
+row = lambda i: bip.row(sid(i)) or {}
+def inside(a, b): return a[0] >= b[0] - 1 and a[1] >= b[1] - 1 and a[2] <= b[2] + 1 and a[3] <= b[3] + 1
+def who(): return {k.split('-')[1]: v['perso'] for k, v in T()['equipe'].items()}
+def places(): return {k.split('-')[1]: v['place'] for k, v in T()['equipe'].items()}
+def beside(): i = info(); return bip('mouse', i['x'], i['y'] + 12)
+def knock(): beside(); return until(lambda: (lambda t: t if t['ouverte'] else None)(T()), 3)
+def shut(t=3): return bool(until(lambda: not T()['ouverte'], t))
+def leave(): bip.far(); return shut()
+def chosen(i, t=2): return bool(until(lambda: T()['choisi'] == sid(i), t))
+def work(i, tool='Edit', path='cart.js'): hook(i, 'UserPromptSubmit', prompt='a'); hook(i, 'PreToolUse', tool_name=tool, tool_input=dict(file_path='/x/' + path, command='true'))
+
+story('sans session'); bip('limits', 'Current session: 42% used · resets 3pm (Europe/Paris)\nCurrent week (all models): 78% used\nCurrent week (Fable): 12% used')
+bip('mouse', MID, Y0 + 300); time.sleep(.5); check('la souris ailleurs : fermée', not T()['ouverte'])
+t = knock(); check('la souris sur lui : elle s’ouvre', bool(t) and t['toute'] and t['fenetre']); check('lui seul, qui se repose', [(v['perso'], v['scene']) for v in t['equipe'].values()] == [('bip', 'rest')], t['equipe'])
+check('et tes limites', [j[:2] for j in t['jauges']] == [['5 h', '42'], ['Semaine', '78'], ['Fable', '12']], t['jauges']); check('au milieu de l’encoche, collée en haut', abs((t['cadre'][0] + t['cadre'][2]) / 2 - MID) <= 1 and t['cadre'][3] == info()['haut'], t['cadre'])
+check('un clic : il te salue', bip('teamclick', 'seul') == 'ok' and bool(until(lambda: T()['equipe']['']['scene'] == 'done', 2)) and bool(until(lambda: T()['equipe']['']['scene'] == 'rest', 4)))
+check('la souris partie : elle se referme', leave()); check('puis sa fenêtre s’en va', bool(until(lambda: not T()['fenetre'], 2)))
+bip('mouse', MID, info()['haut'] - 10); check('sur l’encoche même, elle s’ouvre aussi', bool(until(lambda: T()['ouverte'], 2))); leave()
+
+story('un personnage par session'); work(1); work(2, 'Read', 'route.ts'); work(3); hook(3, 'Stop'); until(lambda: row(3), 5); time.sleep(6); t = knock(); W = who()
+check('trois sessions, trois personnages', len(W) == 3 and len(set(W.values())) == 3, W); check('la première est la sienne', W.get('1') == 'bip', W); check('ce que chacune fait', sorted(v['scene'] for v in t['equipe'].values()) == ['done', 'work', 'work'], t['equipe'])
+check('tous dans le noir, côte à côte', all(inside(p, t['cadre']) for p in places().values()) and all(a[2] <= b[0] + 1 for a, b in zip(*(lambda v: (v, v[1:]))(sorted(places().values())))), places())
+P = places(); bip('teamhover', sid(2)); check('survolée : son détail dessous', chosen(2) and bool(until(lambda: 'route.ts' in row(2).get('corps', ''), 2)), row(2)); c = row(2).get('place')
+check('dans le noir, sous les personnages', bool(c) and inside(c, T()['cadre']) and c[3] <= min(p[1] for p in P.values()) + 1, [c, T()['cadre']]); check('les autres restent là', places() == P and len(T()['equipe']) == 3)
+check('elle seule bouge', [k for k, v in T()['equipe'].items() if v['joue']] == [sid(2)], T()['equipe'])
+bip('opened'); check('un clic ouvre sa session', bip('teamclick', sid(2)) == 'ok' and len(bip('opened')) == 1)
+hook(2, 'Stop'); hook(1, 'PreToolUse', tool_name='Edit', tool_input=dict(file_path='/x/b.js')); time.sleep(.5); check('rien ne change de place sous la souris', who() == W and places() == P and T()['choisi'] == sid(2))
+work(4); until(lambda: len(T()['equipe']) == 4, 4); check('une quatrième arrive', len(set(who().values())) == 4, who()); check('les trois autres gardent leur rôle', all(who()[k] == v for k, v in W.items()), who())
+work(5); work(6); check('quatre au plus, les autres comptées', bool(until(lambda: T()['plus'] == '+2', 4)) and len(T()['equipe']) == 4, T()['plus']); r = bip('teamclick', 'more'); check('« +2 » : le menu, avec toutes', r.startswith('ok, menu'), r); leave()
+hook(5, 'SessionEnd', reason='other'); hook(6, 'SessionEnd', reason='other'); until(lambda: len(bip('rows')['rangs']) == 4, 4); check('sa session terminée, son personnage s’en va', bool(knock()) and bool(until(lambda: T()['plus'] == '', 3)))
+leave()
+
+story('une question'); p = ask(1); t = until(lambda: (lambda t: t if t['ouverte'] else None)(T()), 5); check('elle s’ouvre d’elle-même', bool(t)); c = bip.card(sid(1)); time.sleep(.5); t = T()
+check('sur celui qui t’attend, seul', not t['toute'] and [v['scene'] for v in t['equipe'].values()] == ['wait'] and t['choisi'] == sid(1), t); check('sa carte à côté de lui, dans le noir', inside(row(1)['place'], t['cadre']) and row(1)['place'][0] >= list(places().values())[0][2] - 8, [row(1)['place'], t['cadre']])
+check('elle ne prend pas ta souris ailleurs', not t['prend']); time.sleep(1); check('elle reste tant que tu n’as pas répondu', T()['ouverte'])
+f = T()['cadre']; bip('hover', sid(1)); time.sleep(.6); check('la souris sur sa carte : rien ne bouge', T()['cadre'] == f and not T()['toute'], [f, T()['cadre']])
+bip('teamhover', sid(1)); check('la souris sur lui : les autres reviennent', bool(until(lambda: T()['toute'], 2)) and bool(until(lambda: len(T()['equipe']) == 4, 2)) and T()['choisi'] == sid(1))
+bip('teamhover', sid(2)); check('on peut lire une autre session', chosen(2)); bip('teamhover', sid(1)); chosen(1); bip('hover', sid(1)); bip.ready(sid(1)); r = bip('click', 'allow', sid(1)); check('on y répond', r == 'ok' and 'allow' in p.stdout.read(), r); check('puis elle se referme', leave())
+p = ask(2); until(lambda: T()['ouverte'], 5); bip.card(sid(2)); bip('hover', sid(2)); r = bip('click', 'fold', sid(2)); check('« – » la range', r == 'ok' and shut(), r); time.sleep(.8); check('et elle ne revient pas toute seule', not T()['ouverte'] and p.poll() is None)
+bip.far(); time.sleep(.3); knock(); bip('teamhover', sid(2)); check('rouverte, sa carte est là', chosen(2) and bool(bip.card(sid(2)))); bip('hover', sid(2)); bip.ready(sid(2)); check('et on y répond', bip('click', 'allow', sid(2)) == 'ok' and 'allow' in p.stdout.read()); leave()
+
+story('une réponse à écrire'); p = ask(3, 40, 'AskUserQuestion', questions=[dict(question='Quel nom ?', header='n', multiSelect=False, options=[dict(label='A', description=''), dict(label='B', description='')])])
+until(lambda: T()['ouverte'], 5); bip.card(sid(3)); bip('hover', sid(3)); until(lambda: row(3).get('options_on'), 4); bip('click', 'other', sid(3)); check('le champ, dans le noir', bool(until(lambda: row(3).get('champ'), 3)) and inside(row(3)['champ'], T()['cadre']), row(3).get('champ'))
+work(4, 'Read', 'z'); p2 = ask(4); time.sleep(1); bip.far(); time.sleep(1); check('une autre question ne prend pas sa place pendant que tu écris', T()['choisi'] == sid(3) and bool(row(3)['champ']), T()['choisi'])
+bip('type', sid(3), 'Botsitter'); bip('type', sid(3), 'touche', 'retour'); o = p.stdout.read(); check('ta réponse part', 'Botsitter' in o, o[:200]); check('puis l’autre question se montre', chosen(4, 4)); bip('hover', sid(4)); bip.ready(sid(4)); bip('click', 'allow', sid(4)); p2.stdout.read(); check('et elle se referme', leave())
+
+story('le sortir de là'); knock(); lead = next(k for k, v in T()['equipe'].items() if v['perso'] == 'bip'); other = next(k for k, v in T()['equipe'].items() if v['perso'] != 'bip')
+r = bip('teamdrag', other, MID - 300, Y0 + 300); check('un autre que lui ne se prend pas', r == 'resté', r); bip.far(); shut(); knock(); r = bip('teamdrag', lead, MID - 300, Y0 + 300)
+check('lui, oui : il suit ta main', isinstance(r, (int, float)) and r < 70, r); bip('track', 1.5); check('et va dans son coin, à sa taille', not bip('notch')['dedans'] and bip('notch')['taille'] == 1 and not T()['ouverte'], bip('notch'))
+bip.far(); time.sleep(.5); r = bip.row(sid(1)); check('ses bulles sont de nouveau autour de lui', bip('notch')['bulles'] and r and r['place'][3] < info()['haut'] - 40, r); check('et sa fenêtre s’en va', bool(until(lambda: not T()['fenetre'], 2)))
+bip('tile', 1); until(lambda: bip('notch')['dedans'] and bip('notch')['en_route'] == 'non', 4); bip('reduce', 1); bip.far(); check('« Réduire les animations » : elle s’ouvre, personne ne bouge', bool(knock()) and not any(v['joue'] for v in T()['equipe'].values())); bip('reduce', 0)
+bip('tile', 1); check('rappelé dans son coin : elle se referme', shut())
+finish(bip)

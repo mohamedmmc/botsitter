@@ -2525,6 +2525,8 @@ final class ClaudeLink {
         return nil
     }
 
+    func context(of id: String) -> Int? { sessions[id]?.transcript.flatMap(Self.usage)?.context }
+
     /// "850", "142k", "1.2M": as short as the menu's pill.
     static func short(tokens n: Int) -> String {
         n < 1000 ? "\(n)" : n < 999_500 ? "\(Int((Double(n) / 1000).rounded()))k"

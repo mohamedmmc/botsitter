@@ -29,7 +29,7 @@ trap 'rm -rf "$DIR"' EXIT
 if [[ -n "${BIP_ESSAI:-}" ]]; then cp "$BIP_ESSAI" "$DIR/bip-essai"; else echo "→ Compilation du Bip d'essai…"; compiler "$DIR/bip-essai"; fi
 chmod +x "$DIR/bip-essai"
 
-[[ $# -gt 0 ]] || set -- mise-a-jour limites reglages sessions questions viens encoche cachette personnages
+[[ $# -gt 0 ]] || set -- mise-a-jour limites reglages sessions questions viens encoche equipe cachette personnages
 BAD=()
 for s in "$@"; do
   echo "━━ ${s}"

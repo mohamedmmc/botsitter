@@ -35,10 +35,7 @@ story('par les réglages'); bip('spot', 4); land(); check('l’encoche de l’é
 check('un coin : il y retourne', not N()['dedans'] and info()['coin'] is not None, info()['coin'])
 
 story('dedans'); bip('tile', 1); land(); bip.far(); spot = info()['x'], info()['y']
-hook(1, 'UserPromptSubmit', prompt='a'); until(lambda: bip.row(sid(1)), 5); check('Claude travaille : il reste là, bulles rangées', bool(until(lambda: not N()['bulles'], 4)) and inside())
-bip('over'); check('la souris sur lui : elles sortent', bool(until(lambda: N()['bulles'], 3))); B = bip('follow', .4)[-1]['b'][sid(1)]; check('sous la barre des menus', B[3] <= TOP - 30, B); bip.far(); check('et se rangent', bool(until(lambda: not N()['bulles'], 4)))
-q = ask(1); c = bip.card(sid(1)); p = bip('follow', .6)[-1]['b'][sid(1)]; check('une question : sa carte s’ouvre sous l’encoche', bool(c) and N()['bulles'] and p[3] <= TOP - 30 and p[0] >= X0 and p[2] <= X1 and abs(p[0] - spot[0]) < 420, p)
-bip.ready(sid(1)); r = bip('click', 'allow', sid(1)); check('on y répond', r == 'ok' and 'allow' in q.stdout.read(), r); check('elle se range', bool(until(lambda: bip.far() and not N()['bulles'], 12)))
+hook(1, 'UserPromptSubmit', prompt='a'); until(lambda: bip.row(sid(1)), 5); check('Claude travaille : il reste là, bulles rangées', bool(until(lambda: not N()['bulles'], 4)) and inside() and N()['ouverte'] == 'non')
 hook(1, 'SessionEnd', reason='other'); bip('full', 'x'); bip('video', 1); check('une vidéo en plein écran : il s’efface', bool(until(lambda: info()['alpha'] == 0, 4))); bip('video', 0); bip('full', 0); check('puis revient', bool(until(lambda: info()['alpha'] > .95, 4)) and inside())
 bip('reduce', 1); bip('tile', 1); bip('track', .4); check('« Réduire les animations » : il change de place d’un coup', not N()['dedans'] and N()['en_route'] == 'non'); bip('tile', 1); bip('track', .4); check('et revient de même', inside()); bip('reduce', 0)
 

@@ -109,7 +109,7 @@ S'il cache quelque chose, il se range derrière le bord de l'écran et jette un 
 
 Pour l'appeler : clique sur son icône dans la barre des menus, puis **Viens ici**. Il court après ta souris : clique n'importe où, et il file dans le coin le plus proche.
 
-Sur un Mac à encoche, il peut aussi habiter dedans, tout petit : choisis **Encoche** dans le même menu, ou porte-le jusque-là. Tire-le dehors pour le récupérer.
+Sur un Mac à encoche, il peut aussi habiter dedans, tout petit : choisis **Encoche** dans le même menu, ou porte-le jusque-là. Passe la souris sur lui et l'encoche s'ouvre : un personnage par session, et ce que fait chacun. Tire-le dehors pour le récupérer.
 </details>
 
 <details>

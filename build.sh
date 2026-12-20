@@ -74,7 +74,9 @@ for l in $(/usr/libexec/PlistBuddy -c "Print :CFBundleLocalizations" Info.plist 
 done
 
 echo "→ Images de l'installateur…"
-"$BIN" --art "$APP/Contents/Resources"
+"$BIN" --art "$APP/Contents/Resources" & PIDS=($!)
+for h in bip ronin rivet omega; do "$BIN" --team "$APP/Contents/Resources" "$h" & PIDS+=($!); done   # Sources/TeamArt.swift
+for p in "${PIDS[@]}"; do wait "$p"; done
 
 echo "→ Icône…"
 "$BIN" --icon "$WORK/icon_1024.png"

@@ -50,6 +50,8 @@ Puis « Lancer Botsitter » : Bip démarre pour la première fois, en vrai, et d
 
 Les images fixes de Bip (aperçus, Mac sans Metal) sont rendues par `build.sh` depuis la scène 3D (`setup-*.png` dans Resources, `Sources/SetupArt.swift`). Aperçu de toutes les pages, en français et en anglais, clair et sombre : `build.noindex/Botsitter.app/Contents/MacOS/Botsitter --setup-preview dossier`. Planche des mouvements de Bip dans l'installateur, image par image : `… --setup-bip planche.png`.
 
+Les personnages de l'encoche ouverte aussi (`team-*.heic`, `Sources/TeamArt.swift`) : cinq petites boucles chacun, une seconde environ, 1,1 Mo en tout, dessinées depuis les mêmes scènes 3D par quatre processus à la fois (`… --team dossier bip`), 7 s de plus à la compilation. Vivant, chacun coûterait environ 70 Mo et un accroc de 160 à 450 ms à sa première image ; en boucle, c'est macOS qui tourne les pages, et seul celui que tu regardes bouge.
+
 ### Essayer comme un client
 
 ```bash
@@ -81,7 +83,8 @@ Un Bip d'essai à part, fait du vrai code : son port, ses réglages en mémoire,
 - `sessions` : menu, trajets, cartes autorisées et refusées, écran verrouillé, balade.
 - `questions` : les questions de Claude sur la carte (un choix, plusieurs, tes propres mots, plusieurs questions). Avec `CLAVIER=1`, et toujours chez GitHub, elle vérifie aussi que le champ prend vraiment le clavier puis le rend : celui de ce Mac est pris une seconde.
 - `viens` : « Viens ici », la poursuite, le clic qui l'envoie dans un coin, le retour sans clic.
-- `encoche` : y aller et en revenir (menu, réglages, à la main, d'un clic), ses bulles et ses cartes là-haut. L'encoche est fausse, la même sur tous les Mac.
+- `encoche` : y aller et en revenir (menu, réglages, à la main, d'un clic), au lancement suivant. L'encoche est fausse, la même sur tous les Mac.
+- `equipe` : l'encoche ouverte (un personnage par session, le détail de celle qu'on survole, les questions répondues là, lui qu'on en sort).
 - `cachette` : bulles en arc autour de lui, visible ou caché, cartes à côté de lui, coups d'œil, vidéo en plein écran.
 - `personnages` : le choix dans les réglages, et pour chacun sa taille, ses coins, ses cachettes, ses bulles et ses phrases.
 

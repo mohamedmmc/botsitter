@@ -111,17 +111,27 @@ final class NotchEar {
         shape.add(a, forKey: "path")
     }
 
-    /// From the middle of the notch, where nothing can be seen of it, to `w` past its right edge: the same corners as
-    /// the notch's own, and the small curve that joins it to the top of the screen.
+    /// From the middle of the notch, where nothing can be seen of it, to `w` past its right edge.
     private func path(_ w: CGFloat, _ s: NotchSpot) -> CGPath {
-        let r: CGFloat = 9, flare: CGFloat = 6 * min(1, w / 12), low: CGFloat = 4, top = low + s.notch.height, x = s.notch.width / 2 + w
-        let p = CGMutablePath()
-        p.move(to: CGPoint(x: 0, y: low))
-        p.addLine(to: CGPoint(x: x - r, y: low))
-        p.addQuadCurve(to: CGPoint(x: x, y: low + r), control: CGPoint(x: x, y: low))
-        p.addLine(to: CGPoint(x: x, y: top - flare))
-        p.addQuadCurve(to: CGPoint(x: x + flare, y: top), control: CGPoint(x: x, y: top))
-        p.addLine(to: CGPoint(x: 0, y: top))
+        var up = CGAffineTransform(translationX: 0, y: 4 + s.notch.height)
+        let p = Self.outline(left: 0, right: s.notch.width / 2 + w, down: s.notch.height, round: 9, flare: 6 * min(1, w / 12))
+        return p.copy(using: &up) ?? p
+    }
+
+    /// The black, from the top of the screen at the middle of the notch: the same corners as the notch's own, and the small
+    /// curves that join it to the top of the screen (none at its left if nothing is there). Always as many points: one
+    /// turns into another.
+    static func outline(left: CGFloat, right: CGFloat, down: CGFloat, round r: CGFloat, flare: CGFloat) -> CGPath {
+        let p = CGMutablePath(), l = min(left, r), f = min(left, flare)
+        p.move(to: CGPoint(x: l - left, y: -down))
+        p.addLine(to: CGPoint(x: right - r, y: -down))
+        p.addQuadCurve(to: CGPoint(x: right, y: r - down), control: CGPoint(x: right, y: -down))
+        p.addLine(to: CGPoint(x: right, y: -flare))
+        p.addQuadCurve(to: CGPoint(x: right + flare, y: 0), control: CGPoint(x: right, y: 0))
+        p.addLine(to: CGPoint(x: -left - f, y: 0))
+        p.addQuadCurve(to: CGPoint(x: -left, y: -f), control: CGPoint(x: -left, y: 0))
+        p.addLine(to: CGPoint(x: -left, y: l - down))
+        p.addQuadCurve(to: CGPoint(x: l - left, y: -down), control: CGPoint(x: -left, y: -down))
         p.closeSubpath()
         return p
     }

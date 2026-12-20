@@ -55,7 +55,7 @@ final class ClaudeUsage {
     }
 
     /// For off-screen previews: these, without asking anyone.
-    func pretend(_ words: String) { limits = Self.parse(words) }
+    func pretend(_ words: String) { limits = Self.parse(words); limitsAt = Date(); readAt = limitsAt }
 
     /// "Current session: 42% used · resets Dec 18, 3pm (Europe/Paris)", "Current week (all models): 41% used · day 3 of 7
     /// · resets Dec 22 at 5pm (Europe/Paris)", "Current week (Opus): …".

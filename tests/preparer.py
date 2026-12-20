@@ -34,6 +34,8 @@ swap('Settings.swift', '        NSApp.activate(ignoringOtherApps: true)\n       
 line = 'private func setUnseen(_ why: String, _ on: Bool) {'
 swap('Bot.swift', line, line + '\n        guard why == "essai" || why == Self.filmWhy else { return }')
 swap('VideoWatch.swift', 'private func set(_ on: Bool) {', 'private func set(_ on: Bool, essai: Bool = false) {\n        guard on == playing || essai else { return }')
+# Une encoche seulement quand l'essai en veut une, et la même sur tous les Mac (185 × 32 points, au milieu).
+swap('Notch.swift', 'private static func cutout(_ s: NSScreen) -> NSRect? {', f'private static func cutout(_ s: NSScreen) -> NSRect? {{\n        guard {ENV}["ENCOCHE"] != nil, s == NSScreen.screens.first else {{ return nil }}\n        if s.frame.width > 0 {{ return NSRect(x: (s.frame.midX - 92.5).rounded(), y: s.frame.maxY - 32, width: 185, height: 32) }}')
 # Un Bip « installé », seul, dont les réglages restent en mémoire.
 swap('Setup.swift', 'let p = Bundle.main.bundlePath', 'let p = NSHomeDirectory() + "/Applications/Bip"')
 p = out + '/Variant.swift'; s = open(p).read()

@@ -181,14 +181,20 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     private func buildPlace() {
-        let map = SettingsMap(width: width, screen: bot.ownScreen, corner: bot.wander ? nil : bot.corner, face: SettingsArt.face(bot.hero)) { [weak self] corner in
+        let map = SettingsMap(width: width, screen: bot.ownScreen, corner: bot.inNotch ? SettingsMap.notch : bot.roams ? nil : bot.corner,
+                              face: SettingsArt.face(bot.hero)) { [weak self] corner in
             guard let self else { return }
-            if self.bot.wander { self.app.setWander(false) }
+            guard corner != SettingsMap.notch else {
+                self.bot.goToNotch()
+                self.later()
+                return
+            }
+            if self.bot.roams { self.app.setWander(false) }
             self.bot.settle(corner)
             self.build(animated: false)
         }
         place(map)
-        note(bot.wander ? txt.mapRoaming : txt.mapHint, gap: 8)
+        note(bot.roams && !bot.inNotch ? txt.mapRoaming : bot.hasNotch ? txt.mapHintNotch : txt.mapHint, gap: 8)
 
         var rows: [SettingsRow] = []
         if ContentWatch.supported {
@@ -199,7 +205,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             })
         }
         rows.append(toggle(txt.onTop, txt.onTopNote, on: bot.onTop) { [weak self] on in self?.app.setOnTop(on) })
-        rows.append(toggle(txt.wander, txt.wanderNote, on: bot.wander) { [weak self] on in
+        rows.append(toggle(txt.wander, txt.wanderNote, on: bot.roams) { [weak self] on in
             self?.app.setWander(on)
             self?.later()
         })
@@ -623,13 +629,11 @@ final class SettingsGauge: NSView {
 
 /// His screen in small, with its notch if it has one: a click on a corner, and he leaps there.
 final class SettingsMap: SetupFlipped {
-    private let notch: CGFloat                  // how wide, 0 to 1 of the screen
+    static let notch = "encoche"
     private static let corners = ["haut-gauche", "haut-droite", "bas-gauche", "bas-droite"]
 
     init(width: CGFloat, screen: NSScreen, corner: String?, face: NSImage, pick: @escaping (String) -> Void) {
-        if let l = screen.auxiliaryTopLeftArea, let r = screen.auxiliaryTopRightArea, screen.safeAreaInsets.top > 0 {
-            notch = max(0, r.minX - l.maxX) / screen.frame.width
-        } else { notch = 0 }
+        let cut = NotchSpot(screen).map { $0.notch.width / screen.frame.width } ?? 0
         // Its own shape, but never so tall that the switches below no longer fit.
         let h = min(168, width * screen.frame.height / max(1, screen.frame.width))
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: h))
@@ -653,6 +657,36 @@ final class SettingsMap: SetupFlipped {
                              width: spot.width, height: spot.height)
             addSubview(b)
         }
+        guard cut > 0 else { return }
+        // Around the notch, dashed; he is drawn just under it, bigger than he is there.
+        let his = corner == Self.notch, w = max(96, width * cut + 24)
+        let b = SettingsButton(txt.notch, selected: his, radio: true, paint: { b, r in
+            let shape = NSBezierPath()
+            let box = r.insetBy(dx: 1, dy: 1), c: CGFloat = 11
+            shape.move(to: NSPoint(x: box.minX, y: 0))
+            shape.line(to: NSPoint(x: box.minX, y: box.maxY - c))
+            shape.appendArc(withCenter: NSPoint(x: box.minX + c, y: box.maxY - c), radius: c, startAngle: 180, endAngle: 90, clockwise: true)
+            shape.line(to: NSPoint(x: box.maxX - c, y: box.maxY))
+            shape.appendArc(withCenter: NSPoint(x: box.maxX - c, y: box.maxY - c), radius: c, startAngle: 90, endAngle: 0, clockwise: true)
+            shape.line(to: NSPoint(x: box.maxX, y: 0))
+            NSColor.white.withAlphaComponent(b.isHighlighted ? 0.5 : b.hover ? 0.4 : his ? 0.32 : 0.10).setFill()
+            shape.fill()
+            NSColor.white.withAlphaComponent(his ? 0.9 : 0.6).setStroke()
+            shape.lineWidth = his ? 1.5 : 1
+            if !his { shape.setLineDash([4, 3], count: 2, phase: 0) }
+            shape.stroke()
+            NSGraphicsContext.saveGraphicsState()
+            r.clip()                    // its top corners are past the edge of the screen
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: NSRect(x: r.midX - width * cut / 2, y: -6, width: width * cut, height: 16), xRadius: 5, yRadius: 5).fill()
+            NSGraphicsContext.restoreGraphicsState()
+            guard his else { return }
+            let s = r.height - 14
+            face.draw(in: NSRect(x: r.midX - s / 2, y: 11, width: s, height: s), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }, onClick: { pick(Self.notch) })
+        b.toolTip = txt.notch
+        b.frame = NSRect(x: (width - w) / 2, y: 0, width: w, height: 54)
+        addSubview(b)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -664,11 +698,6 @@ final class SettingsMap: SetupFlipped {
                             NSColor(srgbRed: 0.95, green: 0.76, blue: 0.60, alpha: 1)])?.draw(in: bounds, angle: 30)
         NSColor.white.withAlphaComponent(0.22).setFill()
         NSRect(x: 0, y: 0, width: bounds.width, height: 10).fill(using: .sourceOver)        // the menu bar
-        if notch > 0 {
-            let w = bounds.width * notch
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: NSRect(x: bounds.midX - w / 2, y: -6, width: w, height: 16), xRadius: 5, yRadius: 5).fill()
-        }
         NSGraphicsContext.restoreGraphicsState()
         SetupStyle.cardEdge.setStroke()
         shape.stroke()

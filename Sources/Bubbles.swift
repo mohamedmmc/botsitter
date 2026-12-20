@@ -43,6 +43,9 @@ class GlassPill: NSView {
     let content = NSView()
     private var radius: CGFloat
     private var tint: NSColor?
+    private var plain = false
+    /// On the black of the opened notch: there is nothing to see through it, only a lighter black, and the tint.
+    var flat = false { didSet { if flat != oldValue { install(plain: plain); needsLayout = true } } }
 
     init(radius: CGFloat, plain: Bool = false) {
         self.radius = radius
@@ -57,16 +60,27 @@ class GlassPill: NSView {
 
     /// Liquid Glass, or the plain material. Nothing happens unless it changes.
     func setPlain(_ plain: Bool) {
-        guard #available(macOS 26.0, *), plain != (glass === blur) else { return }
+        guard #available(macOS 26.0, *), plain != self.plain else { return }
+        guard !flat else { self.plain = plain; return }
         GlassTouches.material += 1
         install(plain: plain)
         needsLayout = true
     }
 
     private func install(plain: Bool) {
+        self.plain = plain
         glass.removeFromSuperview()
         content.removeFromSuperview()
-        if #available(macOS 26.0, *), !plain {
+        if flat {
+            if #available(macOS 26.0, *) { (liquid as? NSGlassEffectView)?.contentView = nil }
+            let v = NSView()
+            v.wantsLayer = true
+            v.layer?.cornerCurve = .continuous
+            v.layer?.cornerRadius = radius
+            v.addSubview(content)
+            glass = v
+            paintFlat()
+        } else if #available(macOS 26.0, *), !plain {
             let g = liquid as? NSGlassEffectView ?? NSGlassEffectView()
             liquid = g
             g.contentView = content
@@ -96,6 +110,14 @@ class GlassPill: NSView {
         v.layer?.cornerCurve = .continuous
         v.layer?.masksToBounds = true
         return v
+    }
+
+    private func paintFlat() {
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            let base = NSColor(srgbRed: 0.12, green: 0.12, blue: 0.125, alpha: 1)
+            let c = tint?.usingColorSpace(.sRGB).flatMap { base.blended(withFraction: $0.alphaComponent * 0.8, of: $0.withAlphaComponent(1)) }
+            glass.layer?.backgroundColor = (c ?? base).cgColor
+        }
     }
 
     private static let base: CGFloat = 0.5
@@ -128,7 +150,7 @@ class GlassPill: NSView {
         guard c != tint else { return }
         tint = c
         GlassTouches.tint += 1
-        if #available(macOS 26.0, *), let g = glass as? NSGlassEffectView { g.tintColor = c } else { paintWash() }
+        if #available(macOS 26.0, *), let g = glass as? NSGlassEffectView { g.tintColor = c } else if flat { paintFlat() } else { paintWash() }
     }
 
     override func layout() {
@@ -312,6 +334,9 @@ final class SessionBubble: GlassPill {
     var mode: Mode = .orb { didSet { if mode != oldValue { refresh(relayout: true) } } }
     var announceUntil: Date?
 
+    /// In the notch, it goes ahead in Claude's orange, as the rest of it.
+    override var flat: Bool { didSet { for b in [allowButton, sendButton] { b.bezelColor = flat ? WorkDots.orange : .controlAccentColor } } }
+
     /// Where the column wants it (see `place`).
     var target = NSRect.zero
     var placed = false
@@ -465,9 +490,15 @@ final class SessionBubble: GlassPill {
 
     private var question: CardQuestion? { form.flatMap { model.questions.indices.contains($0.step) ? model.questions[$0.step] : nil } }
     private var atLast: Bool { form.map { $0.step + 1 >= model.questions.count } ?? true }
-    private var typing: Bool { form?.typing == true }
+    fileprivate var typing: Bool { form?.typing == true }
     /// What the card asks: Claude's question of the moment, or the request.
-    private var cardText: String { question?.text ?? model.line }
+    private var cardText: String { question?.text ?? (model.state == .working ? workText : model.line) }
+    /// At work, in the opened notch: what it does, for how long, with whom.
+    private var workText: String {
+        let min = Int(Date().timeIntervalSince(model.since) / 60)
+        let s = [model.line, min >= 1 ? txt.minutes(min) : "", model.agents > 0 ? txt.subagents(model.agents) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        return s.isEmpty ? model.subtitle : s
+    }
 
     /// Questions just asked: you start at the first one.
     private func renewForm() {
@@ -555,6 +586,7 @@ final class SessionBubble: GlassPill {
         }
         guard let form else { return }
         let f = AnswerField(over: w, form.drafts[form.step] ?? form.replies[form.step].typed)
+        f.appearance = column.appearance
         f.onChange = { [weak self] s in
             guard let self, let step = self.form?.step else { return }
             self.form?.drafts[step] = s
@@ -791,7 +823,8 @@ final class SessionBubble: GlassPill {
             if Self.setText(bodyField, cardText) { changed = true }
         case .note:
             setTitle(Self.nameText(m.title))
-            if Self.setText(bodyField, m.line) { changed = true }
+            shownMinutes = m.state == .working ? Int(Date().timeIntervalSince(m.since) / 60) : -1
+            if Self.setText(bodyField, cardText) { changed = true }
         case .capsule:
             setCapsuleTitle()
         case .orb:
@@ -933,8 +966,8 @@ final class SessionBubble: GlassPill {
     /// Once a minute while it works and shows its line: the duration moves on. Only the text changes; true
     /// when the capsule's width may have to follow. An orb shows no text: it is brought up to date when it opens.
     func tickClock(_ now: Date) -> Bool {
-        guard model.state == .working, mode == .capsule, Int(now.timeIntervalSince(model.since) / 60) != shownMinutes else { return false }
-        setCapsuleTitle()
+        guard model.state == .working, mode == .capsule || mode == .note, Int(now.timeIntervalSince(model.since) / 60) != shownMinutes else { return false }
+        if mode == .note { refresh(relayout: true) } else { setCapsuleTitle() }
         return true
     }
 
@@ -1235,6 +1268,8 @@ final class BubbleStack: NSView {
     /// The sessions that wait for you, their card not put away.
     private var waitingCards: Set<String> { Set(cardHeights.keys.filter { putAwayCards[$0] == nil }) }
     var waitingShown: Bool { !waitingCards.isEmpty }
+    /// One of them has news you have not read yet: it has just finished.
+    var telling: Bool { let now = Date(); return bubbles.values.contains { $0.announceUntil.map { $0 > now } ?? false } }
     /// A click on "+N".
     var onMore: (() -> Void)?
 
@@ -1248,6 +1283,15 @@ final class BubbleStack: NSView {
     /// Where the pointer counts as in the column: every place its rows have had meanwhile, from the anchor.
     private var zone: [NSRect] = []
     private static let more = "+"           // the row of `overflow`
+
+    // In the opened notch (see `NotchTeam`).
+    /// One of them alone, `solo`, its card or its note open, its top left at `anchor`: the team says the rest.
+    private(set) var alone = false
+    private(set) var solo: String?
+    /// How many there is no room for.
+    private(set) var extra = 0
+    /// "–" on its card.
+    var onFold: (() -> Void)?
 
     // Gathered around him (see `Perch`).
     /// Around what.
@@ -1370,6 +1414,7 @@ final class BubbleStack: NSView {
                 b.onTouch = { [weak self] in self?.touchedAt = CACurrentMediaTime() }
                 b.onTyped = { [weak self] in self?.onTyped?() }
                 b.onAlways = { id, ask in Self.onAlways?(id, ask) }
+                b.flat = alone
                 addSubview(b)
                 bubbles[m.id] = b
             }
@@ -1377,8 +1422,8 @@ final class BubbleStack: NSView {
         sorted = ids
         let rows = held ? order.filter(ids.contains) + ids.filter { !order.contains($0) } : ids
         if rows != order { order = rows; relayout = true }
-        let extra = models.count - shown.count
-        if GlassPill.show(overflow, extra > 0) { relayout = true }
+        extra = models.count - shown.count
+        if GlassPill.show(overflow, extra > 0 && !alone) { relayout = true }
         if extra > 0 {
             let size = overflow.setText("+\(extra)")
             if size != overflowSize { overflowSize = size; relayout = true }
@@ -1402,12 +1447,71 @@ final class BubbleStack: NSView {
     /// A click on a card's "–": it is put away, with those already folded (the next one would open in its place).
     /// Claude is told nothing, and goes on waiting.
     private func fold(_ id: String) {
-        for id in folded.union([id]) {
+        defer { if alone { onFold?() } }
+        for id in alone ? waitingCards : folded.union([id]) {
             if let m = bubbles[id]?.model { putAwayCards[id] = (m.ask, m.line) }
         }
         plan()
         moving = true
     }
+
+    /// In the opened notch, only `id` (nil: none), from its top left corner `p` down.
+    func stand(_ id: String?, at p: NSPoint) {
+        if !alone {
+            release()
+            alone = true
+            appearance = NSAppearance(named: .darkAqua)
+            for b in bubbles.values { b.flat = true }
+            if let l = label { GlassPill.show(l, false) }
+            GlassPill.show(overflow, false)
+            (gathered, aside, glide, perch, turned) = (false, [], nil, nil, false)
+        }
+        anchor = p
+        solo = id.flatMap { bubbles[$0] == nil ? nil : $0 }
+        for (k, b) in bubbles where b.placed { GlassPill.show(b, k == solo) }
+    }
+
+    /// Out of it: all of them, around him or beside him.
+    func rejoin() {
+        guard alone else { return }
+        (alone, solo) = (false, nil)
+        appearance = nil
+        for b in bubbles.values {
+            b.flat = false
+            if b.placed { GlassPill.show(b, true) }
+        }
+        GlassPill.show(overflow, extra > 0)
+        moving = true
+    }
+
+    private func tickAlone(_ mouse: NSPoint) -> Bool {
+        guard let id = solo, let b = bubbles[id] else { return false }
+        let now = Date(), over = b.placed && b.frame.contains(mouse)
+        if !b.growsDown { b.growsDown = true }
+        // (The same card as beside him: its detail under its buttons once the pointer is on it.)
+        let look: SessionBubble.Look = b.model.state != .waiting ? .init(mode: .note)
+            : .init(mode: .card, expanded: over && b.model.detail != nil, option: over ? b.noteOption(at: mouse) : nil)
+        if b.look != look {
+            b.mode = look.mode
+            b.expanded = look.expanded
+            b.hoveredOption = look.option
+        }
+        if now.timeIntervalSince(clockAt) >= 1 { clockAt = now; _ = b.tickClock(now) }
+        let s = b.wantedSize
+        b.target = NSRect(x: anchor.x, y: anchor.y - s.height, width: s.width, height: s.height)
+        b.place()
+        b.guardButtons()
+        b.followField()
+        return over
+    }
+
+    /// The card, or the note, there alone (zero: none).
+    var soloSize: NSSize { solo.flatMap { bubbles[$0]?.target.size } ?? .zero }
+    /// An answer is being typed on it.
+    var typing: Bool { bubbles.values.contains(where: \.typing) }
+    func model(_ id: String) -> BubbleModel? { bubbles[id]?.model }
+    /// Those whose card waits for you, in order.
+    var waitingIDs: [String] { order.filter(waitingCards.contains) }
 
     /// Another of Claude's questions on that card: the room is shared out again, and it is the card that stays open.
     private func stepped(_ id: String) {
@@ -1434,6 +1538,7 @@ final class BubbleStack: NSView {
     /// that comes meanwhile opens, unless the pointer is on that very bubble). `length`: how long they take (as he slips
     /// behind his edge, or comes out).
     func gather(around p: Perch, length: CFTimeInterval) {
+        guard !alone else { return }
         if p != perch {
             if gathered, let was = perch, p.turned(from: was) { turned = true }
             perch = p
@@ -1566,6 +1671,7 @@ final class BubbleStack: NSView {
     /// Hover, modes and layout. `mouse` is in this view's coordinates.
     /// Returns true when the pointer is over a bubble.
     func tick(mouse: NSPoint) -> Bool {
+        if alone { return tickAlone(mouse) }
         let now = Date()
         // A bubble not yet in its place (its first tick, at the column's corner) is under no pointer.
         let onLabel = labelled.flatMap { bubbles[$0] != nil && label!.frame.contains(mouse) ? $0 : nil }

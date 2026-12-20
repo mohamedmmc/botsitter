@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bot.setOnTop(defaults.bool(forKey: "onTop"))
         bot.setHero(Hero(rawValue: defaults.string(forKey: "hero") ?? "") ?? .bip)
         bot.setStyle(Bot.Style(rawValue: defaults.string(forKey: "style") ?? "") ?? .threeD)
-        bot.wander = defaults.bool(forKey: "wander")
+        bot.roams = defaults.bool(forKey: "wander")
         bot.dodgeEnabled = defaults.bool(forKey: "dodge")
         bot.onHomeChanged = { [weak self] p in
             self?.defaults.set(Double(p.x), forKey: "homeX")
@@ -76,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.bot.updateSessions(self.link.bubbleModels)
         }
         bot.onSessionClick = { [weak self] id in self?.link.openFromBubble(id) }
+        bot.contextOf = { [weak self] id in self?.link.context(of: id) }
         bot.onSessionAnswer = { [weak self] id, ask, allow in self?.link.answer(sessionID: id, ask: ask, allow: allow) }
         bot.onAlertClick = { [weak self] in self?.link.openMostRelevant() }
         watchTermination()
@@ -188,12 +189,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let status = claudeStatus(hook)
         m.addItem(MenuKit.item(MenuHeaderView(status: status.text, color: status.color, hint: status.hint)))
         let asleep = bot.napping
-        m.addItem(MenuKit.item(ActionRowView([
-            .init(title: txt.comeHere, symbol: "location.fill") { [weak self] in self?.bot.comeHere() },
-            .init(title: asleep ? txt.wakeUp : txt.nap, symbol: asleep ? "sun.max.fill" : "moon.zzz.fill") { [weak self] in
-                self?.bot.toggleSleep()
-            },
-        ])))
+        var tiles: [ActionRowView.Action] = [.init(title: txt.comeHere, symbol: "location.fill") { [weak self] in self?.bot.comeHere() }]
+        if bot.inNotch {
+            tiles.append(.init(title: txt.corner, symbol: "arrow.down.right") { [weak self] in self?.bot.leaveNotch() })
+        } else if bot.hasNotch {
+            tiles.append(.init(title: txt.notch, symbol: "sparkles") { [weak self] in self?.bot.goToNotch() })
+        }
+        tiles.append(.init(title: asleep ? txt.wakeUp : txt.nap, symbol: asleep ? "sun.max.fill" : "moon.zzz.fill") { [weak self] in self?.bot.toggleSleep() })
+        m.addItem(MenuKit.item(ActionRowView(tiles)))
         m.addItem(.separator())
 
         Updates.shared.check()
@@ -461,7 +464,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func setWander(_ on: Bool) {
-        bot.wander = on
+        bot.roams = on
         defaults.set(on, forKey: "wander")
     }
 

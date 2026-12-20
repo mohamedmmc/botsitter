@@ -738,6 +738,7 @@ final class ClaudeLink {
                                                                           "couche_3d": self.bot.layer3DState ?? "aucune (style Pixel)"]) { a, _ in a },
                 "bureau": self.bot.spaceState,
                 "esquive": self.bot.dodgeState,
+                "encoche": self.bot.notchState,
                 "boutons": BubbleStack.shown?.permissionButtons ?? [],
                 "boutons_choix": BubbleStack.shown?.choiceButtons ?? [],
                 "survol": BubbleStack.shown?.hoverState ?? [],
@@ -2523,6 +2524,8 @@ final class ClaudeLink {
         }
         return nil
     }
+
+    func context(of id: String) -> Int? { sessions[id]?.transcript.flatMap(Self.usage)?.context }
 
     /// "850", "142k", "1.2M": as short as the menu's pill.
     static func short(tokens n: Int) -> String {

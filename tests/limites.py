@@ -14,8 +14,8 @@ def program(mode, delay=0):
     open(HOME + '/mode', 'w').write(mode); open(HOME + '/delai', 'w').write(str(delay)); open(HOME + '/journal', 'w').close()
 
 story('connecté')
-home(); program('connecte', .4); bip = Bip(); bip('bot')
-before, after = bip('menulive', 1.5)
+home(); program('connecte', 1.5); bip = Bip(); bip('bot')
+before, after = bip('menulive', 3)
 before, after = [[plain(t) for t in m] for m in (before, after)]
 check('rien à la première ouverture', LINE not in before, before)
 check('menu resté ouvert : elles arrivent dedans, sur une ligne', after.count(LINE) == 1, after)

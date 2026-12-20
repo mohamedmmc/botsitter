@@ -64,6 +64,8 @@ struct Voice {
 protocol Texts {
     // MARK: Menu
     var comeHere: String { get }
+    var notch: String { get }               // the tile that sends him there
+    var corner: String { get }              // and the one that brings him back
     var clickMe: String { get }
     var dance: String { get }
     var code: String { get }
@@ -99,6 +101,7 @@ protocol Texts {
     var settingsPages: [String] { get }          // his settings window's pages: character, place, alerts, Claude, general
     var corners: [String] { get }          // top left, top right, bottom left, bottom right
     var mapHint: String { get }          // under his screen in small
+    var mapHintNotch: String { get }     // the same, on a screen with a notch
     var mapRoaming: String { get }          // the same while he roams
     var dodgeBlind: String { get }          // under that switch, without the permission it needs
     var onTopNote: String { get }
@@ -123,8 +126,10 @@ protocol Texts {
     func portBusy(_ port: UInt16) -> String
     var portBusyNote: String { get }         // what to do about it
     var noSession: String { get }
+    var waitsForYou: String { get }          // the opened notch, under a session that needs you
+    var contextShort: String { get }         // there too, under the ring of its context
     func sessions(_ n: Int) -> String        // "2 Claude sessions"
-    func workingSessions(_ working: Int, of total: Int) -> String   // after "Claude is working": "3 sessions", "1 of 3 sessions"
+    func workingSessions(_ working: Int, of total: Int) -> String   // after "Claude is working": "3 sessions", "1 of 3" (the menu is narrow)
     var claudeWorking: String { get }
     var claudeNeedsYou: String { get }
 

@@ -3,6 +3,8 @@ import Foundation
 struct French: Texts {
     // MARK: Menu
     let comeHere = "Viens ici"
+    let notch = "Encoche"
+    let corner = "Son coin"
     let clickMe = "Clique, et je file dans le coin !"
     let dance = "Danse"
     let code = "Code"
@@ -38,6 +40,7 @@ struct French: Texts {
     let settingsPages = ["Personnage", "Sa place", "Alertes", "Claude", "Général"]
     let corners = ["En haut à gauche", "En haut à droite", "En bas à gauche", "En bas à droite"]
     let mapHint = "Clique sur un coin : il y file, et c'est le sien."
+    let mapHintNotch = "Clique sur un coin, ou sur l'encoche : il y file, et c'est chez lui."
     let mapRoaming = "Il se balade. Clique sur un coin pour qu'il s'y installe."
     let dodgeBlind = "Il lui faut une autorisation : Général › Autorisations."
     let onTopNote = "Sinon il vit sur le bureau, derrière tes fenêtres."
@@ -62,6 +65,8 @@ struct French: Texts {
     func portBusy(_ port: UInt16) -> String { "Claude Code : connexion indisponible (port \(port) occupé ?)" }
     let portBusyNote = "Une autre app s'en sert, peut-être un deuxième Botsitter. Quitte-la, puis rouvre Botsitter."
     let noSession = "Aucune session Claude"
+    let waitsForYou = "T'attend"
+    let contextShort = "Contexte"
     func sessions(_ n: Int) -> String { "\(n) session\(n > 1 ? "s" : "") Claude" }
     func workingSessions(_ working: Int, of total: Int) -> String {
         working == total ? "\(total) sessions" : "\(working) session\(working > 1 ? "s" : "") sur \(total)"

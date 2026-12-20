@@ -26,6 +26,29 @@ extension Bot {
     var tPeek: Bool { peekOut }
     var tHiding: Bool { act == .peek }
     var tMark: VideoMark? { videoMark?.isVisible == true ? videoMark : nil }
+    var tShrink: Double { Double(shrink) }
+    var tEar: Double { ear.isOpen ? Double(ear.window.frame.maxX) : 0 }
+    var tBody: Double { Double(view.alphaValue) }
+    var tBeam: Bool { beam != nil }
+    var tStage: Bool { beam?.stage?.isVisible == true }
+    /// L'encoche ouverte : sa place, et chacun de l'équipe.
+    var tTeam: [String: Any] {
+        func r(_ f: NSRect) -> [Double] { [f.minX, f.minY, f.maxX, f.maxY].map(Double.init) }
+        return ["ouverte": opened != nil, "toute": opened?.all ?? false, "choisi": opened?.chosen ?? "", "cadre": r(team.frame), "fenetre": team.window.isVisible,
+                "prend": !team.window.ignoresMouseEvents, "jauges": opened.map { $0.all ? figures($0.chosen).map { [$0.name, $0.value] } : [] } ?? [],
+                "plus": team.more.isHidden ? "" : "+\(stack.extra)",
+                "equipe": team.cells.mapValues { c in
+                    ["perso": c.member?.hero.rawValue ?? "", "scene": c.member?.scene.rawValue ?? "", "nom": c.member?.name ?? "", "ligne": c.member?.line ?? "", "joue": c.playing,
+                     "place": r(c.window?.convertToScreen(c.convert(c.bounds, to: nil)) ?? .zero)] as [String: Any] }]
+    }
+    /// Le noir tel qu'il est à cet instant, en pleine ouverture : l'heure, sa largeur, sa hauteur, et ce qu'on voit de la carte (0 à 1).
+    var tBlack: [Double] {
+        let b = team.tPath?.boundingBoxOfPath ?? .zero, c = stack.solo.flatMap { stack.tBubble($0) }
+        let seen = c.map { !$0.placed || $0.isHidden || stack.isHidden ? 0 : stack.layer?.presentation()?.opacity ?? 1 } ?? 0
+        return [CACurrentMediaTime(), opened == nil ? 0 : Double(b.width), opened == nil ? 0 : Double(b.height), Double(seen)]
+    }
+    func tCell(_ id: String) -> TeamCell? { team.cells[id == "seul" ? "" : id] }
+    var tMore2: MorePill { team.more }
     func tReduce(_ on: Bool) { setReduceMotion(on) }
     func tFull(_ app: String?) { fullScreenApp = app }
     func tVideo(_ on: Bool) { video.tSet(on) }
@@ -38,7 +61,7 @@ extension Bot {
         let v = screen(for: pos).visible
         let b = footprint(pos)
         return ["act": "\(act)", "perso": hero.rawValue, "style": style.rawValue, "corps": [b.minX, b.minY, b.maxX, b.maxY].map(Double.init), "x": Double(pos.x), "y": Double(pos.y), "parole": bubble?.text ?? "", "alpha": tAlpha,
-                "coin": cornerName, "cache": tHiding, "pastille": tMark != nil, "son": alertSound,
+                "coin": inNotch ? "" : cornerName, "haut": Double(screen(for: pos).frame.maxY), "cache": tHiding, "pastille": tMark != nil, "son": alertSound,
                 "confettis": face3D(CACurrentMediaTime()).confetti, "souris_prise": !window.ignoresMouseEvents,
                 "bornes": [v.minX, v.minY, v.maxX, v.maxY].map(Double.init)]
     }
@@ -114,3 +137,6 @@ extension SettingsRow { var tNote: String { subviews.compactMap { ($0 as? NSText
 //// VideoWatch.swift
 extension VideoWatch { func tSet(_ on: Bool) { set(on, essai: true) } }
 extension VideoMark { var tDisc: NSView { contentView! } }
+
+//// Team.swift
+extension NotchTeam { var tPath: CGPath? { (shape.presentation() ?? shape).path } }

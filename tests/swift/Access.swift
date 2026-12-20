@@ -26,6 +26,11 @@ extension Bot {
     var tPeek: Bool { peekOut }
     var tHiding: Bool { act == .peek }
     var tMark: VideoMark? { videoMark?.isVisible == true ? videoMark : nil }
+    var tShrink: Double { Double(shrink) }
+    var tEar: Double { ear.isOpen ? Double(ear.window.frame.maxX) : 0 }
+    var tBody: Double { Double(view.alphaValue) }
+    var tBeam: Bool { beam != nil }
+    var tStage: Bool { beam?.stage?.isVisible == true }
     func tReduce(_ on: Bool) { setReduceMotion(on) }
     func tFull(_ app: String?) { fullScreenApp = app }
     func tVideo(_ on: Bool) { video.tSet(on) }
@@ -38,7 +43,7 @@ extension Bot {
         let v = screen(for: pos).visible
         let b = footprint(pos)
         return ["act": "\(act)", "perso": hero.rawValue, "style": style.rawValue, "corps": [b.minX, b.minY, b.maxX, b.maxY].map(Double.init), "x": Double(pos.x), "y": Double(pos.y), "parole": bubble?.text ?? "", "alpha": tAlpha,
-                "coin": cornerName, "cache": tHiding, "pastille": tMark != nil, "son": alertSound,
+                "coin": inNotch ? "" : cornerName, "haut": Double(screen(for: pos).frame.maxY), "cache": tHiding, "pastille": tMark != nil, "son": alertSound,
                 "confettis": face3D(CACurrentMediaTime()).confetti, "souris_prise": !window.ignoresMouseEvents,
                 "bornes": [v.minX, v.minY, v.maxX, v.maxY].map(Double.init)]
     }

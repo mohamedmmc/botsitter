@@ -14,6 +14,7 @@ func tReveal(bundleID: String?, tty: String?) { opened.append("\(bundleID ?? "?"
 let d = TestDefaults.shared
 d.set(true, forKey: "setupDone"); d.set(false, forKey: "sound"); d.set(false, forKey: "dodge"); d.set(true, forKey: "claudeCodeOffered")
 d.set(60.0, forKey: "homeX"); d.set(60.0, forKey: "homeY")
+if ProcessInfo.processInfo.environment["ENCOCHE"] == "dedans" || ProcessInfo.processInfo.environment["DEDANS"] != nil { d.set(true, forKey: "inNotch") }
 Language.choice = .french
 let app = NSApplication.shared, delegate = AppDelegate()
 app.delegate = delegate
@@ -98,7 +99,7 @@ func perform(_ title: String, in m: NSMenu) -> Bool {
 
 func run(_ c: [String]) -> Any {
     let bot = delegate.tBot, stack = bot.tStack
-    let onHim = NSPoint(x: bot.tPos.x, y: bot.tPos.y + 30), w = bot.tWindow
+    let onHim = NSPoint(x: bot.tPos.x, y: bot.tPos.y + (bot.inNotch ? 12 : 30)), w = bot.tWindow
     func over() -> Bool { spin(4) { tMouse = onHim; return !w.ignoresMouseEvents } }
     switch c[0] {
     case "bot": return bot.tInfo
@@ -146,6 +147,36 @@ func run(_ c: [String]) -> Any {
     case "rightclick":
         guard over() else { return "ne prend pas la souris" }
         return "menu de \(menuOpened { w.sendEvent(event(.rightMouseDown, w.convertPoint(fromScreen: onHim), w)) }) lignes"
+    case "drag":                // pris là où il est, mené en c[3] secondes jusqu'en c[1], c[2], puis lâché (c[4] : gardé en main)
+        guard over() else { return "ne prend pas la souris" }
+        let from = onHim, to = CGPoint(x: Double(c[1])!, y: Double(c[2])!), long = Double(c[3])!, t0 = CACurrentMediaTime()
+        func send(_ t: NSEvent.EventType) { w.sendEvent(event(t, w.convertPoint(fromScreen: tMouse), w)) }
+        var r: [[Double]] = []
+        tPressed = 1; tClicked = t0
+        send(.leftMouseDown)
+        while true {
+            let k = min(1, (CACurrentMediaTime() - t0) / long)
+            tMouse = CGPoint(x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k)
+            send(.leftMouseDragged)
+            _ = spin(1 / 60.0)
+            r.append([k, bot.tShrink, bot.tEar, hypot(bot.tPos.x - tMouse.x, bot.tPos.y - tMouse.y)])
+            if k >= 1 { break }
+        }
+        if c.count > 4 { return r }
+        _ = spin(0.15)          // posé, pas lancé
+        send(.leftMouseUp)
+        tPressed = 0; tClicked = CACurrentMediaTime()
+        return r
+    case "drop": tPressed = 0; tClicked = CACurrentMediaTime(); w.sendEvent(event(.leftMouseUp, w.convertPoint(fromScreen: tMouse), w)); return "ok"
+    case "notch": return bot.notchState.merging(["taille": bot.tShrink, "oreille": bot.tEar, "bulles": !stack.isHidden, "niveau": w.level.rawValue, "alpha": bot.tBody]) { $1 }
+    case "voyage":              // pendant c[1] secondes : [t, en téléportation, dans l'encoche, oreille, lui visible, son image visible]
+        var r: [[Double]] = []
+        let t0 = CACurrentMediaTime()
+        while CACurrentMediaTime() - t0 < Double(c[1])! {
+            _ = spin(1 / 120.0)
+            r.append([CACurrentMediaTime() - t0, bot.tBeam ? 1 : 0, bot.inNotch ? 1 : 0, bot.tEar, bot.tBody, bot.tStage ? 1 : 0])
+        }
+        return r
     // MARK: son menu
     case "menu": return dump(delegate.tMenu())
     case "item": return perform(c[1], in: delegate.tMenu()) ? "ok" : "absent"
@@ -161,6 +192,10 @@ func run(_ c: [String]) -> Any {
         off.sendEvent(event(.leftMouseDown, p, off)); off.sendEvent(event(.leftMouseUp, p, off))
         _ = spin(0.1)
         return "ok"
+    case "tiles":               // ce que disent les cases rondes
+        guard let row = delegate.tMenu().items.compactMap(\.view).first(where: { $0 is ActionRowView }) else { return [] as [String] }
+        return row.subviews.map { $0.accessibilityLabel() ?? "" }
+    case "over": _ = over(); return "ok"
     case "menusize": let m = delegate.tMenu(); return [Double(m.size.width), Double(m.size.height)]
     // MARK: ses réglages
     case "page": return SettingsWindow.tOpen(Int(c[1])!, delegate).tInfo

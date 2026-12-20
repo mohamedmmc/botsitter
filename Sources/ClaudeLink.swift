@@ -738,6 +738,7 @@ final class ClaudeLink {
                                                                           "couche_3d": self.bot.layer3DState ?? "aucune (style Pixel)"]) { a, _ in a },
                 "bureau": self.bot.spaceState,
                 "esquive": self.bot.dodgeState,
+                "encoche": self.bot.notchState,
                 "boutons": BubbleStack.shown?.permissionButtons ?? [],
                 "boutons_choix": BubbleStack.shown?.choiceButtons ?? [],
                 "survol": BubbleStack.shown?.hoverState ?? [],

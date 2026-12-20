@@ -107,7 +107,9 @@ Oui. [Télécharge Botsitter](https://github.com/mohamedmmc/botsitter/releases/l
 
 S'il cache quelque chose, il se range derrière le bord de l'écran et jette un œil de temps en temps. Pendant une vidéo en plein écran, il s'en va complètement, puis il revient.
 
-Pour l'appeler : clique sur son icône dans la barre des menus, puis **Viens ici**.
+Pour l'appeler : clique sur son icône dans la barre des menus, puis **Viens ici**. Il court après ta souris : clique n'importe où, et il file dans le coin le plus proche.
+
+Sur un Mac à encoche, il peut aussi habiter dedans, tout petit : choisis **Encoche** dans le même menu, ou porte-le jusque-là. Tire-le dehors pour le récupérer.
 </details>
 
 <details>

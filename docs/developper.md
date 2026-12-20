@@ -69,7 +69,7 @@ Bip n'a pas d'icône dans le Dock : il se contrôle depuis son icône dans la ba
 ## Tests et publication
 
 ```bash
-./tests/run.sh                    # toutes les séries, environ 7 minutes
+./tests/run.sh                    # toutes les séries, environ 8 minutes
 ./tests/run.sh sessions limites   # seulement celles-ci
 ```
 
@@ -81,6 +81,7 @@ Un Bip d'essai à part, fait du vrai code : son port, ses réglages en mémoire,
 - `sessions` : menu, trajets, cartes autorisées et refusées, écran verrouillé, balade.
 - `questions` : les questions de Claude sur la carte (un choix, plusieurs, tes propres mots, plusieurs questions). Avec `CLAVIER=1`, et toujours chez GitHub, elle vérifie aussi que le champ prend vraiment le clavier puis le rend : celui de ce Mac est pris une seconde.
 - `viens` : « Viens ici », la poursuite, le clic qui l'envoie dans un coin, le retour sans clic.
+- `encoche` : y aller et en revenir (menu, réglages, à la main, d'un clic), ses bulles et ses cartes là-haut. L'encoche est fausse, la même sur tous les Mac.
 - `cachette` : bulles en arc autour de lui, visible ou caché, cartes à côté de lui, coups d'œil, vidéo en plein écran.
 - `personnages` : le choix dans les réglages, et pour chacun sa taille, ses coins, ses cachettes, ses bulles et ses phrases.
 

@@ -71,7 +71,7 @@ other = r['ordre'][2]; bip('hover', other); bip('follow', .2); check('une autre 
 bip('opened'); check('un clic dessus ouvre la session', bip('click', 'card', 'mot') == 'ok' and len(bip('opened')) == 1); bip('hover', first); bip('follow', .2); p = ask(int(first.split('-')[1])); bip('follow', 1); r = bip('rows')
 check('une demande arrive sous la souris : rien ne bouge', r['arc'] and r['rangs'][first]['mode'] == 'orb'); bip.far(); check('la souris partie, la carte s’ouvre', bool(bip.card(first)) and not bip('rows')['arc']); bip.ready(first)
 check('rangée avec « – » : un « ? » dans l’arc', bip('click', 'fold', first) == 'ok' and not bip.far() is None and bool(until(lambda: bip('rows')['arc'], 3))); bip('follow', .5); check('un clic la rouvre', bip('click', 'card', first) == 'ok'); bip.far(); check('en carte', bool(bip.card(first))); bip.ready(first)
-check('clic sur « Refuser »', bip('click', 'deny', first) == 'ok' and 'deny' in p.stdout.read()); bip.far(); check('répondu : l’arc revient', until(lambda: bip('rows')['arc'], 4))
+r = bip('click', 'deny', first); check('clic sur « Refuser »', r == 'ok' and 'deny' in p.stdout.read(), r if r == 'ok' else (r, info(), bip.row(first))); bip.far(); check('répondu : l’arc revient', until(lambda: bip('rows')['arc'], 4))
 bip('follow', .5); hook(1, 'Stop', last_assistant_message='Fini.'); T = bip('follow', 1.5); check('une session finit : elle le dit au-delà de l’arc, aucune ne bouge', bip('rows')['mot'].get('id') == sid(1) and max(gaps([f for f in T if f['t'] > .6])) < .5 and inside(T)); check('puis se tait', until(lambda: not bip('rows')['mot'], 8))
 for i in (3, 4): hook(i, 'SessionEnd')
 hook(1, 'UserPromptSubmit', prompt='a'); bip('back'); bip('follow', 1.5)
@@ -100,7 +100,7 @@ def behind(corner='bas-droite', edge='droite'): bip.far(); bip('back'); bip.sett
 story('la souris l’appelle, caché')
 for corner, edge in (('bas-droite', 'droite'), ('bas-gauche', 'gauche'), ('bas-droite', 'bas'), ('haut-gauche', 'haut')):
     x, y = behind(corner, edge); arrive(*{'droite': (X1 - 1, y), 'gauche': (X0, y, (600, 0)), 'bas': (x, Y0 + 1, (0, 500)), 'haut': (x, Y1 - 1, (0, -500))}[edge])
-    t = came(2); check(f'lancée contre le bord {edge} : il sort', t is not None and t <= .5, t)
+    t = came(2); check(f'lancée contre le bord {edge} : il sort', t is not None and t <= .5, t or ((x, y), info(), bip('follow', .02)[-1]))
 x, y = behind(); arrive(info()['corps'][0] - 3, y); t = came(2); check('arrêtée juste à côté de lui : il sort', t is not None and t <= .5, t)
 x, y = behind(); arrive(X1 - 6, y); t = time.time(); t = until(lambda: bip('mouse', X1 - 6, y + 15 * math.sin(30 * (time.time() - t))) and not bip('follow', .02)[-1]['cache'], 2, 0); check('la main bouge encore : il sort', t)
 x, y = behind(); arrive(X1 - 6, y + 300, (0, 1)); arrive(X1 - 6, y - 300, (0, 600)); bip.far(); check('elle ne fait que passer : il reste caché', came(1) is None)

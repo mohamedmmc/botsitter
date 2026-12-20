@@ -64,6 +64,8 @@ struct Voice {
 protocol Texts {
     // MARK: Menu
     var comeHere: String { get }
+    var notch: String { get }               // the tile that sends him there
+    var corner: String { get }              // and the one that brings him back
     var clickMe: String { get }
     var dance: String { get }
     var code: String { get }
@@ -99,6 +101,7 @@ protocol Texts {
     var settingsPages: [String] { get }          // his settings window's pages: character, place, alerts, Claude, general
     var corners: [String] { get }          // top left, top right, bottom left, bottom right
     var mapHint: String { get }          // under his screen in small
+    var mapHintNotch: String { get }     // the same, on a screen with a notch
     var mapRoaming: String { get }          // the same while he roams
     var dodgeBlind: String { get }          // under that switch, without the permission it needs
     var onTopNote: String { get }

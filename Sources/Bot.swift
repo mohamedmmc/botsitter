@@ -93,13 +93,15 @@ final class Bot: NSObject {
     private(set) var alertSound = "aucun"
     var onAlertClick: (() -> Void)?
 
+    /// His grid step, in points, where he is now: the size you chose (`size`), or the notch's.
     private(set) var unit: CGFloat
+    private var size: CGFloat
     private(set) var onTop = true
     private(set) var act: Act = .idle
     var bubblesEnabled = true { didSet { if !bubblesEnabled { bubble = nil } } }
     var menuProvider: (() -> NSMenu)?
     /// Off (default): Bip stays where you put him. On: he roams the screen like before.
-    var wander = false {
+    var roams = false {
         didSet {
             chase = nil
             if wander { dodge = nil; hide = nil; slide = nil }      // roaming: he has no spot to keep clear
@@ -107,8 +109,11 @@ final class Bot: NSObject {
             // in the middle of the screen until the work ends.
             if !wander, !followCursor, ![.dragged, .alert, .oops].contains(act) { start(.idle, CACurrentMediaTime(), 1) }
             updateScrollWatch()
+            if roams, inNotch, begun { leaveNotch() }           // a stroll starts with getting out of there
         }
     }
+    /// Roaming, right now: not from the notch.
+    private var wander: Bool { roams && !inNotch }
     /// He moves aside when he covers something (text, a picture…) in the window behind him.
     var dodgeEnabled = true {
         didSet {
@@ -214,7 +219,7 @@ final class Bot: NSObject {
     private static let filmWhy = "vidéo en plein écran"
     /// A video plays in full screen on his screen: he and his bubbles are gone until it stops. (On the desktop, under
     /// the windows, it covers him already.)
-    private var filmAway: Bool { video.playing && onTop && !videoCard && !isDragging }
+    private var filmAway: Bool { video.playing && (onTop || inNotch) && !videoCard && !isDragging }
     private var fullScreenCheck = 0
     private var beatIndex = -1
 
@@ -396,6 +401,27 @@ final class Bot: NSObject {
     /// Last time he said how to bring him back from hiding: a hiding without a word says it again in a
     /// few words, once in 10 minutes (out of a visit of yours, you know already).
     private var lastHideHint: Double = -.infinity
+    // The notch (see `NotchSpot`): another home than his corner, which he keeps for when he leaves it.
+    private var notch: NotchSpot?
+    private let ear = NotchEar()
+    /// He is in it, small, and whether it is his home: on a screen without one, he is in his corner meanwhile.
+    private(set) var inNotch = false
+    private(set) var livesInNotch = UserDefaults.standard.bool(forKey: "inNotch") {
+        didSet { if livesInNotch != oldValue { UserDefaults.standard.set(livesInNotch, forKey: "inNotch") } }
+    }
+    /// By teleport (see `Teleport`): into the notch, or out of it to the corner nearest `near`.
+    private struct Beam {
+        enum Phase { case squash, leaving, arriving, there }
+        var into: Bool, near: CGPoint?, phase = Phase.squash, since: Double, stage: BotPanel? = nil
+        mutating func go(_ p: Phase, _ now: Double) { phase = p; since = now }
+    }
+    private var beam: Beam?
+    /// Hopping into it, from where he was let go.
+    private var leapIn: (from: CGPoint, shrink: CGFloat, start: Double)?
+    /// Out of it, on his way back to his size.
+    private var growing: (from: CGFloat, start: Double)?
+    /// Drawn smaller than he is, around his feet: a transform of his layers, nothing is drawn again.
+    private var shrink: CGFloat = 1 { didSet { if shrink != oldValue { applyShrink() } } }
     /// A smooth move with legs still (into hiding, a peek, back out, thrown into his corner).
     private var slide: (from: CGPoint, to: CGPoint, start: Double, duration: Double, easeOut: Bool, holds: Bool)?
     private var dodgeWalk = false           // on his way to `dodge`: arriving does not move his home
@@ -443,6 +469,7 @@ final class Bot: NSObject {
 
     init(unit: CGFloat) {
         self.unit = unit
+        size = unit
         window = BotPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         view = BotView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
@@ -487,6 +514,8 @@ final class Bot: NSObject {
             pos = cornerPoint(near: saved?.0 ?? ScreenCorners.point("bas-droite", on: main))
         }
         home = pos
+        notch = NotchSpot.find()
+        inNotch = livesInNotch && notch != nil
         mouse = NSEvent.mouseLocation
         lastMouseMove = now
         lastTick = now
@@ -494,7 +523,7 @@ final class Bot: NSObject {
         relayout()
         window.orderFrontRegardless()
         begun = true
-        updateFixedSpace()
+        updateLevel()
         wave(now, voice.hello.randomElement()!)
         hop(1)
         setTickRate(60)
@@ -556,7 +585,7 @@ final class Bot: NSObject {
     /// Ticks a second while nobody can see him (see `unseen`): one every two seconds.
     private static let unseenRate = 0.5
 
-    func setUnit(_ u: CGFloat) { unit = u; relayout() }
+    func setUnit(_ u: CGFloat) { size = u; relayout() }
 
     /// Pixel sprite or real-time 3D (the SceneKit view sits under the bubbles and particles). Another character than
     /// Bip is always in 3D: the pixels wait for Bip to be back.
@@ -601,11 +630,21 @@ final class Bot: NSObject {
 
     func setOnTop(_ v: Bool) {
         onTop = v
-        window.level = v ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-        if window.isVisible { window.orderFrontRegardless() }
-        updateFixedSpace()
+        updateLevel()
         // What he covers is not the same any more (on the desktop, only the icons): a new look.
         requestCheck("au-dessus des fenêtres \(v ? "activé" : "désactivé")", after: 0.5)
+    }
+
+    /// In the notch, or on his way there, over the menu bar, whatever you chose for his corner.
+    private var high: Bool { inNotch || leapIn != nil || beam != nil || isDragging }
+
+    private func updateLevel() {
+        let level = high ? NotchEar.level : onTop ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        if window.level != level {
+            window.level = level
+            if window.isVisible { window.orderFrontRegardless() }
+        }
+        updateFixedSpace()
     }
 
     /// Level of Bip's own space. The desktops are at 0, but a full-screen app's space goes up to 1 while
@@ -618,8 +657,9 @@ final class Bot: NSObject {
     /// On the desktop (under the windows) he stays an ordinary window of every desktop.
     private func updateFixedSpace() {
         guard begun else { return }
-        if onTop {
+        if onTop || high {
             if fixedSpace == nil { fixedSpace = FixedSpace(level: Self.fixedSpaceLevel) }
+            if ear.isOpen { fixedSpace?.insert(ear.window) }
             fixedSpace?.insert(window)
         } else {
             fixedSpace?.remove(window)
@@ -632,7 +672,8 @@ final class Bot: NSObject {
             if act == .peek { start(.idle, CACurrentMediaTime(), 1) }
         }
         followScreens()
-        pos = clamp(pos, screen(for: anchor).visible)
+        followNotch()
+        if !inNotch { pos = clamp(pos, screen(for: anchor).visible) }
         resnapHome()
         placeWindow()
     }
@@ -650,12 +691,14 @@ final class Bot: NSObject {
         leaveHidingPlace()
         let now = CACurrentMediaTime()
         chase = Chase(since: now)
+        stepOut(now)
         start(.walk, now, .infinity)
         running = true
     }
 
     private func comeWithoutRunning() {
         let now = CACurrentMediaTime()
+        if inNotch { leaveNotch(); return }
         guard !wander else { visitCursor(now, run: false); called = true; return }
         leaveHidingPlace()
         start(.walk, now, 30)
@@ -689,6 +732,7 @@ final class Bot: NSObject {
         chase = c
         guard c.left > 0, !reduceMotion else {
             chase = nil
+            if livesInNotch, hopIn(now) { return }
             nextActivity(now)                   // back to his corner first
             requestCheck("rentré dans son coin", after: 1)
             return
@@ -729,6 +773,8 @@ final class Bot: NSObject {
         UserDefaults.standard.set(true, forKey: "chaseClicked")
         lastExcite = now
         chase = nil
+        if notchCalls, hopIn(now) { return }
+        chooseCorner()
         guard !wander else { nextActivity(now); return }
         leapIntoCorner(near: pos, on: screen(for: pos), now)
         start(.idle, now, 1.8)
@@ -741,6 +787,7 @@ final class Bot: NSObject {
     private func dropChase(_ now: Double) {
         guard chase != nil else { return }
         chase = nil
+        if livesInNotch, hopIn(now) { return }
         if !wander, let h = home { leap(to: h, now) }
     }
 
@@ -761,15 +808,17 @@ final class Bot: NSObject {
     func settle(_ corner: String) {
         guard !isDragging else { return }
         let now = CACurrentMediaTime(), scr = screen(for: pos)
+        guard !inNotch else { leaveNotch(near: ScreenCorners.point(corner, on: scr)); return }
         leaveHidingPlace()
         chase = nil
+        chooseCorner()
         leapIntoCorner(near: ScreenCorners.point(corner, on: scr), on: scr, now)
         if act != .alert { start(.idle, now, 1.8) }
     }
 
     /// The screen he lives on, and his corner there.
-    var ownScreen: NSScreen { screen(for: home ?? pos) }
-    var corner: String? { home.map { ScreenCorners.name(of: $0, on: screen(for: $0)) } }
+    var ownScreen: NSScreen { screen(for: inNotch ? pos : home ?? pos) }
+    var corner: String? { inNotch ? nil : home.map { ScreenCorners.name(of: $0, on: screen(for: $0)) } }
 
     func dance() { fromMenu(startDance) }
 
@@ -1027,7 +1076,7 @@ final class Bot: NSObject {
     /// Screens plugged or unplugged. His own screen back: to his corner there. His screen gone: to the corner
     /// he last had on the main screen (bottom right if none), without forgetting his own.
     private func followScreens() {
-        guard !wander, !isDragging, act != .dragged, let h = home, let main = NSScreen.screens.first else { return }
+        guard !wander, !inNotch, !isDragging, act != .dragged, let h = home, let main = NSScreen.screens.first else { return }
         // By their ids: macOS may hand out new screen objects after a change.
         let current = NSScreen.screens.first { $0.frame.contains(h) }.map(ScreenCorners.key)
         let to: NSScreen
@@ -1061,7 +1110,7 @@ final class Bot: NSObject {
 
     /// His corner moves with the screen's visible area (Dock, resolution) and with his size: back onto it.
     private func resnapHome() {
-        guard let h = home else { return }
+        guard !inNotch, let h = home else { return }
         let c = cornerPoint(near: h)
         home = c
         guard hypot(c.x - h.x, c.y - h.y) > 0.5, !wander, !isDragging, act != .dragged, chase == nil else { return }
@@ -1078,12 +1127,12 @@ final class Bot: NSObject {
 
     /// Where he looks to see his bubbles: up, gathered over his head; on their side, in a column.
     private var bubblesAt: (x: CGFloat, y: CGFloat) {
-        stack.gathered ? (bubbleSide * 0.35, -0.9) : (bubbleSide * 0.9, roomBelow ? 0.3 : -0.3)
+        inNotch ? (bubbleSide * 0.3, 0.9) : stack.gathered ? (bubbleSide * 0.35, -0.9) : (bubbleSide * 0.9, roomBelow ? 0.3 : -0.3)
     }
 
     /// In a top corner (or hanging from the top edge) his bubbles have their room below him, not above.
     private var roomBelow: Bool {
-        if hanging { return true }
+        if hanging || inNotch { return true }
         guard !wander, let h = home else { return false }
         return h.y > screen(for: h).visible.midY
     }
@@ -1122,6 +1171,222 @@ final class Bot: NSObject {
         }
         dropChase(now)
         if act == .sleep { wakeUp(now) } else { startSleep(now, long: true) }
+    }
+
+    // MARK: - In the notch
+
+    /// For his menu and his settings: is there one to live in?
+    var hasNotch: Bool { (notch ?? NotchSpot.find()) != nil }
+
+    /// From his menu or his settings: he is teleported into the notch.
+    func goToNotch() { teleport(into: true) }
+
+    /// And out of it, to the corner nearest `near` (his own by default).
+    func leaveNotch(near: CGPoint? = nil) { teleport(into: false, near: near) }
+
+    private func teleport(into: Bool, near: CGPoint? = nil) {
+        guard beam == nil, leapIn == nil, !isDragging, into != inNotch, !into || notch != nil else { return }
+        let now = CACurrentMediaTime()
+        let unseenThere = hiding            // past his edge or faded: nothing of him to take away
+        chase = nil
+        growing = nil
+        shrink = 1
+        leaveHidingPlace()
+        bubble = nil
+        jumpH = 0; jumpV = 0
+        hopPrep = nil
+        start(act == .alert ? .alert : .idle, now, act == .alert ? .infinity : 1.2)
+        beam = Beam(into: into, near: near, since: now)
+        updateLevel()
+        if reduceMotion || unseenThere { arriveByBeam(now) }
+        lastMoving = now
+        setTickRate(60)
+    }
+
+    /// While his picture stands for him, he is not drawn himself. (Two frames together: none without him.)
+    private func gone(_ now: Double) -> Bool {
+        guard let b = beam else { return false }
+        return b.phase == .arriving || (b.phase == .leaving && now - b.since > 0.03)
+    }
+
+    /// Him as he is on the screen, for his teleport.
+    private func picture() -> Teleport.Still? {
+        let feet = CGPoint(x: window.frame.minX + (view.bounds.width / 2).rounded(), y: window.frame.minY + areaY + feetPad)
+        if let b = bip3D { return b.picture(feet: feet, area: areaSize, feetPad: feetPad, unit: unit) }
+        let f = CGRect(x: feet.x - 7 * unit, y: feet.y, width: 14 * unit, height: 10 * unit)
+        return spriteImage(pixelPose).flatMap { Teleport.Still($0, frame: f, feet: feet, unit: unit, build: build) }
+    }
+
+    private func play(arriving: Bool) {
+        guard let p = picture() else { return }
+        let w = Teleport.play(p, arriving: arriving, level: NSWindow.Level(rawValue: NotchEar.level.rawValue + 1))
+        w.orderFrontRegardless()
+        fixedSpace?.insert(w)
+        beam?.stage = w
+    }
+
+    /// Each tick: his teleport, his hop into the notch, his size on the way out. True if it changed where he lives.
+    @discardableResult
+    private func updateNotch(_ now: Double) -> Bool {
+        if let g = growing {
+            let k = CGFloat(min(1, (now - g.start) / 0.32))
+            shrink = g.from + (1 - g.from) * k * (2 - k)
+            if k >= 1 { growing = nil }
+        }
+        if let l = leapIn, let n = notch {
+            let k = CGFloat(min(1, (now - l.start) / 0.34)), e = k * k * (3 - 2 * k), to = n.feet(build)
+            pos = CGPoint(x: l.from.x + (to.x - l.from.x) * e, y: l.from.y + (to.y - l.from.y) * e + sin(.pi * k) * 14)
+            shrink = l.shrink + (n.unit(build) / size - l.shrink) * e
+            guard k >= 1 else { return false }
+            leapIn = nil
+            settleInNotch()
+            landBlow = reduceMotion ? 0 : 1
+            return true
+        }
+        guard let b = beam else { return false }
+        let t = now - b.since
+        switch b.phase {
+        case .squash:
+            guard t >= Teleport.squash else { return false }
+            play(arriving: false)
+            beam?.go(.leaving, now)
+        case .leaving:
+            if b.into, t > Teleport.sweep - 0.06 { openEar() }
+            guard t >= Teleport.sweep + 0.06 else { return false }
+            let was = b.stage           // its flash goes on a moment after he is away
+            DispatchQueue.main.asyncAfter(deadline: .now() + Teleport.leaving - t + 0.05) { was?.orderOut(nil) }
+            arriveByBeam(now)
+        case .arriving:
+            if t >= Teleport.arriving { beam?.go(.there, now) }
+        case .there:
+            guard t > 0.04 else { return false }
+            b.stage?.orderOut(nil)
+            beam = nil
+            return true
+        }
+        return false
+    }
+
+    /// At the other end: in his place already, and drawn by the light.
+    private func arriveByBeam(_ now: Double) {
+        guard let b = beam else { return }
+        if b.into { settleInNotch() } else {
+            inNotch = false
+            livesInNotch = false
+            ear.close(animated: !reduceMotion)
+            relayout()
+            if let p = b.near { setHome(p) } else if let h = home { home = cornerPoint(near: NSScreen.screens.contains { $0.frame.contains(h) } ? h : pos) }
+            pos = home ?? pos
+            placeWindow()
+            requestCheck("sorti de l'encoche", after: 1)
+        }
+        guard !reduceMotion else { beam = nil; updateLevel(); return }
+        updatePose(now, 1)
+        update3D(now)
+        beam?.stage = nil
+        play(arriving: true)
+        beam?.go(.arriving, CACurrentMediaTime())
+    }
+
+    private func settleInNotch() {
+        guard notch != nil else { return }
+        chase = nil
+        dodge = nil; hide = nil; slide = nil; visit = nil
+        jumpH = 0; jumpV = 0
+        growing = nil
+        inNotch = true
+        livesInNotch = true
+        shrink = 1
+        updateScrollWatch()
+        relayout()
+        updateLevel()
+    }
+
+    /// Let go near it, or sent there: he hops in, getting smaller on the way. False where there is none.
+    @discardableResult
+    private func hopIn(_ now: Double) -> Bool {
+        guard notch != nil, !inNotch, beam == nil else { return false }
+        leaveHidingPlace()
+        growing = nil
+        openEar()
+        if act != .alert { start(.idle, now, 1.8) }
+        guard !reduceMotion else { settleInNotch(); return true }
+        jumpH = 0; jumpV = 0
+        leapIn = (pos, shrink, now)
+        updateLevel()
+        return true
+    }
+
+    /// Out of it on his own feet (called, or in your hand): where he is, and back to his size (`running`: by himself).
+    private func stepOut(_ now: Double, running: Bool = true) {
+        guard inNotch else { return }
+        let small = unit / size, at = pos
+        inNotch = false
+        relayout()
+        pos = at
+        shrink = small
+        if running {
+            growing = (small, now)
+            ear.close(animated: !reduceMotion)
+        }
+        placeWindow()
+        updateScrollWatch()
+        updateLevel()
+    }
+
+    /// A corner chosen for him while the notch was there to choose: it is his home no more. (Its screen unplugged, it
+    /// stays his, for when it is back.)
+    private func chooseCorner() { if notch != nil { livesInNotch = false } }
+
+    private func openEar() {
+        guard let n = notch else { return }
+        ear.open(n, n.ear(build).width, animated: !reduceMotion && begun)
+        ear.window.alphaValue = winAlpha
+        updateLevel()
+    }
+
+    /// A click while he is at your heels, at the top of the screen, around its middle: he goes into the notch.
+    private var notchCalls: Bool {
+        guard let n = notch, let f = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: n.notch.midX, y: n.notch.midY)) })?.frame,
+              f.contains(mouse) else { return false }
+        return abs(mouse.x - n.notch.midX) < f.width * 0.17 && mouse.y > f.maxY - f.height * 0.3
+    }
+
+    /// Screens came or went: the notch with them, or back with them.
+    private func followNotch() {
+        notch = NotchSpot.find()
+        if notch == nil {                       // gone while he was on his way there
+            beam?.stage?.orderOut(nil)
+            beam = nil
+            leapIn = nil
+            shrink = 1
+            ear.close(animated: false)
+        }
+        guard beam == nil, leapIn == nil, !isDragging, chase == nil else { return }
+        if inNotch, notch == nil {
+            inNotch = false                     // (still his home: for when it is back)
+            relayout()
+            pos = home ?? pos
+        } else if inNotch || (livesInNotch && notch != nil) {
+            settleInNotch()
+        }
+        updateLevel()
+    }
+
+    private func applyShrink() {
+        guard let root = view.layer else { return }
+        // Around his feet: the layer's own sublayer transform is around its middle.
+        let y = (areaY + feetPad - view.bounds.height / 2) * (1 - shrink)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        root.sublayerTransform = shrink == 1 ? CATransform3DIdentity : CATransform3DScale(CATransform3DMakeTranslation(0, y, 0), shrink, shrink, 1)
+        CATransaction.commit()
+    }
+
+    /// For `GET /state`.
+    var notchState: [String: Any] {
+        ["encoche": notch.map { "\(Int($0.notch.width)) × \(Int($0.notch.height)) pt" } ?? "aucune sur ces écrans", "dedans": inNotch, "chez_lui": livesInNotch,
+         "oreille_pt": ear.isOpen ? Int(spriteRect.width) : 0, "pas_de_grille_pt": Double(unit), "en_route": beam != nil ? "téléportation" : leapIn != nil ? "d'un bond" : "non"]
     }
 
     // MARK: - Oops, sorry (moving aside from what he covers)
@@ -1184,7 +1449,7 @@ final class Bot: NSObject {
 
     /// Something new may be under him: one look, a moment later (window switches in a row: after the last).
     private func requestCheck(_ why: String, after delay: Double, force: Bool = false) {
-        guard dodgeEnabled, !wander, ContentWatch.supported else { return }
+        guard dodges, ContentWatch.supported else { return }
         if why == Self.scroll {
             let at = max(CACurrentMediaTime() + delay, lastCheck + scrollGap)
             // A look already due sooner for another reason stays (it waits for the page to stop, too).
@@ -1209,7 +1474,7 @@ final class Bot: NSObject {
     /// him come back. In his corner he never does.
     private func lookAgain(_ now: Double) {
         guard hiding || dodge != nil, checkAt == .infinity, now - max(lastCheck, lastLookAgain) >= Self.lookAgainEvery,
-              dodgeEnabled, !wander, !unseen, !hideNap, userIdle(now) < Self.awayAfter else { return }
+              dodges, !unseen, !hideNap, userIdle(now) < Self.awayAfter else { return }
         lastLookAgain = now
         checkReason = "de temps en temps, hors de son coin"
         checkAt = now
@@ -1219,11 +1484,11 @@ final class Bot: NSObject {
     /// Scrolls only matter while a look under him may follow: not roaming, nor with the dodge switched off, nor
     /// while nobody sees the screen. Called whenever one of these changes: listening comes back by itself.
     private func updateScrollWatch() {
-        content.listening = dodgeEnabled && !wander && !unseen && ContentWatch.supported
+        content.listening = dodges && !unseen && ContentWatch.supported
     }
 
     private func runCheck(_ now: Double) {
-        guard dodgeEnabled, !wander else { checkAt = .infinity; return }
+        guard dodges else { checkAt = .infinity; return }
         // Nobody sees the screen (it shows the lock screen): looked at again once it's back.
         if unseen { checkAt = .infinity; return }
         // Not while he moves or is held, nor while the screen itself moves (a slide, Mission Control, a drag), nor
@@ -1265,7 +1530,7 @@ final class Bot: NSObject {
         log["raison"] = why + (force ? " (forcé)" : "")
         defer { dodgeLog = log; dodgeLogAt = now }
         guard let map else { log["decision"] = "capture impossible"; return }
-        guard dodgeEnabled, !wander, let home else { log["decision"] = "désactivé"; return }
+        guard dodges, let home else { log["decision"] = "désactivé"; return }
         if isDragging || act == .walk || act == .oops || act == .dragged || slide != nil || greeting {
             log["decision"] = greeting ? "Bip dit coucou, boude ou pardonne : nouvel essai ensuite" : "Bip bougeait : nouvel essai"
             requestCheck(why, after: 0.4, force: force)
@@ -1354,6 +1619,9 @@ final class Bot: NSObject {
         if typingRun >= 2, keyIdle(now) < 3 { return "frappe au clavier" }
         return nil
     }
+
+    /// He has a corner to keep clear: neither on a stroll, nor in the notch, where he covers nothing.
+    private var dodges: Bool { dodgeEnabled && !wander && !inNotch && beam == nil && leapIn == nil }
 
     /// Seconds since the last key press anywhere, as macOS counts it (which key, Bip never sees).
     private func keyIdle(_ now: Double) -> Double {
@@ -1543,6 +1811,12 @@ final class Bot: NSObject {
     /// he peeks. At your heels ("Come here"), over the pointer, which stands on his head: your click is not for them.
     private var perch: Perch {
         let s = winSize, below = roomBelow, foot = areaY + feetPad, head = build.head * unit
+        if inNotch, let n = notch {             // under the ear, as around one who hangs from the top edge
+            let ear = n.ear(build), o = CGPoint(x: (pos.x - s.width / 2).rounded(), y: (pos.y - foot).rounded())
+            let vf = screen(for: pos).visible
+            return Perch(dir: CGPoint(x: 0, y: 1), body: ear.offsetBy(dx: -o.x, dy: -o.y), round: 9,
+                         area: vf.offsetBy(dx: -o.x, dy: -o.y).insetBy(dx: 2, dy: 2), side: bubbleSide, downward: true, clear: nil)
+        }
         let clear = chase == nil ? head * 1.02 + 3 : underPointer * unit + 6        // (1.02: as he breathes in)
         let behind = hiding ? hide.flatMap { $0.fades ? nil : $0 } : nil
         let vf = screen(for: behind?.door ?? slide?.to ?? anchor).visible
@@ -1745,7 +2019,7 @@ final class Bot: NSObject {
             if hiding { hideNap = true; cameBack(20 * 60, CACurrentMediaTime()) }
             return
         }
-        guard !wander, let h0 = home else { return }
+        guard !wander, !inNotch, let h0 = home else { return }
         let dirs = ["haut": CGPoint(x: 0, y: 1), "bas": CGPoint(x: 0, y: -1), "gauche": CGPoint(x: -1, y: 0), "droite": CGPoint(x: 1, y: 0)]
         let h = edge == "efface" ? Hide(door: h0, dir: .zero, edge: 0) : hidePlace(nil, only: edge.flatMap { dirs[$0] })
         if hiding { hide = nil; dodge = nil; start(.idle, CACurrentMediaTime(), 0.1) }
@@ -1759,6 +2033,7 @@ final class Bot: NSObject {
         guard !wander, !isDragging else { return }
         let now = CACurrentMediaTime()
         let p = ScreenCorners.point(name, on: screen(for: anchor))
+        guard !inNotch else { leaveNotch(near: p); return }
         if hiding { hide = nil; peekOut = false }
         leapIntoCorner(near: p, on: screen(for: anchor), now)
         start(.idle, now, 1.8)
@@ -1865,6 +2140,7 @@ final class Bot: NSObject {
     /// Bip's own area (sprite or 3D view), at the bottom centre of the window: wide enough for what the 3D draws on
     /// his right (the key light's shadow, the laptop: `Build.reach`), which the largest size used to cut off.
     private var areaSize: NSSize {
+        if inNotch { return NSSize(width: 2 * (max(7, build.area) * unit).rounded(.up) + 4, height: ((15.5 + build.up) * unit).rounded(.up)) }
         let w = max(14 * unit + 40, 250, 2 * (build.area * unit).rounded(.up))
         return NSSize(width: (w / 2).rounded() * 2, height: ((15.5 + build.up) * unit + 92).rounded())
     }
@@ -1889,10 +2165,12 @@ final class Bot: NSObject {
     private var columnShrinkSince: Double?
     private var feetPad: CGFloat { ((style == .threeD ? 2.4 : 1.2) * unit).rounded() }
     private var spriteRect: NSRect {
-        NSRect(x: pos.x - build.half * unit, y: pos.y + jumpH, width: 2 * build.half * unit, height: (9 + build.up) * unit)
+        if inNotch, let n = notch { return n.ear(build) }
+        return NSRect(x: pos.x - build.half * unit, y: pos.y + jumpH, width: 2 * build.half * unit, height: (9 + build.up) * unit)
     }
 
     private func relayout() {
+        unit = inNotch ? notch?.unit(build) ?? size : size
         let s = winSize
         window.setContentSize(s)
         container.frame = NSRect(origin: .zero, size: s)
@@ -1903,9 +2181,14 @@ final class Bot: NSObject {
         if hiding, let h = hide {
             slide = nil
             pos = hidePoint(h, peek: peekOut)       // how far he shows depends on his size
+        } else if inNotch, let n = notch {
+            slide = nil
+            pos = n.feet(build)
+            openEar()
         } else if hide == nil {
             pos = clamp(pos, screen(for: anchor).visible)
         }
+        view.debugTag?.isHidden = inNotch           // no room for it there: the menu bar says it
         resetImages()
         placeWindow()
     }
@@ -1983,16 +2266,27 @@ final class Bot: NSObject {
     /// Where the column of bubbles starts in the window: beside him, but never outside the visible area `vf`.
     /// (Gathered around him, his bubbles go with him all the way: see `perch`. Not a card beside him.)
     private func columnY(_ vf: NSRect, _ below: Bool) -> CGFloat {
+        if inNotch { return (areaY + feetPad - 4 - 8).rounded() }          // right under the ear
         if stack.gathered, stack.aside.isEmpty { return (areaY + feetPad + (below ? build.head * unit : 4)).rounded() }
         return (below ? min(areaY + feetPad + build.head * unit, vf.maxY - window.frame.minY - 6)
             : max(areaY + feetPad + 4, vf.minY - window.frame.minY + 6)).rounded()
     }
+
+    /// In the notch: his bubbles show until then.
+    private var bubblesUntil: Double = 0
 
     /// On the run for more than a moment ("Come here", a stroll), his window takes his bubbles along, and their glass
     /// is rendered again at each step, 60 times a second. They are put away for the run and back as he arrives, or
     /// as soon as Claude needs you: a card that waits for you always shows. Not for a dash aside (0.4 s): they
     /// would only flash. (After your pointer he runs much faster: from 0.15 s away.)
     private func putBubblesAway() {
+        if beam != nil || leapIn != nil { stack.isHidden = true; return }
+        if inNotch {            // at rest, he is alone there: they come out under your pointer, or with news
+            let now = CACurrentMediaTime()
+            if hoverStart.map({ now - $0 > 0.15 }) ?? false || bubbleHovered || stack.waitingShown || stack.telling || menuUp { bubblesUntil = now + 0.4 }
+            stack.isHidden = now >= bubblesUntil
+            return
+        }
         if act != .walk || claudeMode == .waiting {
             if stack.isHidden { stack.isHidden = false }
         } else if !stack.isHidden, walkSpeed > 0, let t = target, hypot(t.x - pos.x, t.y - pos.y) > walkTop * (chase != nil ? 0.15 : 0.5) {
@@ -2029,7 +2323,8 @@ final class Bot: NSObject {
         // Hiding, the bit of him that shows lets every click through to what is under it, as all of him does when he
         // is faded in his corner. (The pointer calls him out of there another way: see `isCalled`.) On one of his
         // bubbles, gathered close around him, the pointer is there for the bubble.
-        let over = !hiding && !filmAway && !bubbleHovered && spriteRect.insetBy(dx: -2, dy: -2).contains(m)
+        if updateNotch(now) { updateLevel() }
+        let over = !hiding && !filmAway && !bubbleHovered && beam == nil && leapIn == nil && spriteRect.insetBy(dx: -2, dy: -2).contains(m)
 
         // Session bubbles grow on the side with more room, and go with him even past an edge (see `placeWindow`).
         let a = anchor
@@ -2046,8 +2341,9 @@ final class Bot: NSObject {
         // in towards his head only as far as that.
         let reach = bip3D?.reach(bubbleSide)
         let gap = max(build.half * unit + 12, (reach ?? 0) + 4)
-        stack.inwardMax = reach.map { gap - $0 - 2 } ?? .infinity
-        stack.anchor = NSPoint(x: (container.bounds.width / 2 + bubbleSide * gap).rounded(), y: columnY(vfa, below))
+        stack.inwardMax = inNotch ? 0 : reach.map { gap - $0 - 2 } ?? .infinity
+        let beside = inNotch ? bubbleSide * -(spriteRect.width / 2) : bubbleSide * gap      // (a card: its right edge under the ear's)
+        stack.anchor = NSPoint(x: (container.bounds.width / 2 + beside).rounded(), y: columnY(vfa, below))
         // From where the column starts to the edge of the visible area: what it may take on screen.
         let columnStart = window.frame.minY + stack.anchor.y
         stack.room = below ? columnStart - vfa.minY - 6 : vfa.maxY - 6 - columnStart
@@ -2063,19 +2359,20 @@ final class Bot: NSObject {
         let pressed = NSEvent.pressedMouseButtons & 1 != 0
         if pressed && !pressWasDown { pressOutside = !(over || overBubble); pressStart = m }
         // A click elsewhere may bring another window (or page) forward: worth a look under him.
-        if !pressed && pressWasDown && pressOutside && dodgeEnabled && !wander { content.clicked() }
+        if !pressed && pressWasDown && pressOutside && dodges { content.clicked() }
         pressWasDown = pressed
         let foreignDrag = pressed && pressOutside && hypot(m.x - pressStart.x, m.y - pressStart.y) > 6
         let film = filmAway
-        let fade: CGFloat = film ? 0 : foreignDrag && spriteRect.insetBy(dx: -40, dy: -40).contains(m) ? 0.15 : 1
+        let fade: CGFloat = film ? 0 : foreignDrag && !inNotch && spriteRect.insetBy(dx: -40, dy: -40).contains(m) ? 0.15 : 1
         winAlpha += (fade - winAlpha) * min(1, dt * 10)
         if film, winAlpha < 0.01 { winAlpha = 0 }
-        if abs(window.alphaValue - winAlpha) > 0.004 || (winAlpha == 0 && window.alphaValue != 0) { window.alphaValue = winAlpha }
+        if abs(window.alphaValue - winAlpha) > 0.004 || (winAlpha == 0 && window.alphaValue != 0) { window.alphaValue = winAlpha; ear.window.alphaValue = winAlpha }
         followVideo()
         // Faded in his corner: only Bip himself, his session bubbles stay readable.
         let bodyFade: CGFloat = faded ? (peekOut ? 0.7 : 0.28) : 1
         bodyAlpha = abs(bodyFade - bodyAlpha) < 0.004 ? bodyFade : bodyAlpha + (bodyFade - bodyAlpha) * min(1, dt * 8)
-        if view.alphaValue != bodyAlpha { view.alphaValue = bodyAlpha }
+        let shown = gone(now) ? 0 : bodyAlpha
+        if view.alphaValue != shown { view.alphaValue = shown }
 
         let called = isCalled(m, now, pressed: pressed, dragging: foreignDrag)
         hoverStart = ((over || called) && !isDragging && !foreignDrag) ? (hoverStart ?? now) : nil
@@ -2102,7 +2399,7 @@ final class Bot: NSObject {
         if now >= checkAt { runCheck(now) }
         updateSlide(now)
         followThrow()
-        updateBrain(now, dt)
+        if beam == nil, leapIn == nil { updateBrain(now, dt) }
         if roomBelow != wasRoomBelow {      // top corner or upside down: Bip at the top of his window, bubbles below
             wasRoomBelow = roomBelow
             // (His window turns around him, and his bubbles stay where they are on the screen.)
@@ -2122,7 +2419,7 @@ final class Bot: NSObject {
         updateDeskRun(now, dt)
         updateLookUp(now, dt)
         // Nothing he draws goes under the glass over his head, his words or his bubbles, as long as he stays below it.
-        bip3D?.ceiling = hanging ? .infinity : min(speechBottom, stack.arcBottom ?? .infinity) - areaY - 2
+        bip3D?.ceiling = hanging || inNotch ? .infinity : min(speechBottom, stack.arcBottom ?? .infinity) - areaY - 2
         // Tucked in behind the edge, only a sliver of him shows: one look at his pose a second is plenty there.
         let tucked = hiding && !faded && !peekOut && slide == nil && now - lastMoving > 0.3
         if !unseen, !tucked || now - last3D >= 1 { update3D(now) }
@@ -2165,7 +2462,7 @@ final class Bot: NSObject {
         // (60 ticks a second from 160 points away, so the fade starts on time). A text selection, a window
         // dragged at the other end of the screen leave his loop as it was.
         let moving = act == .walk || act == .dragged || act == .dance || act == .wave || act == .stretch || act == .oops
-            || slide != nil || jumpH > 0 || isDragging || mouseIsDown || (pressed && pointerNear)
+            || slide != nil || jumpH > 0 || beam != nil || leapIn != nil || growing != nil || isDragging || mouseIsDown || (pressed && pointerNear)
             || abs(winAlpha - fade) > 0.01 || bodyAlpha != bodyFade
             || deskRun != nil || lookUp != lookUpTarget || feeling == .party || feeling == .dizzy || dizzyFromDrag || stack.gliding
         if moving { lastMoving = now }
@@ -2257,6 +2554,7 @@ final class Bot: NSObject {
         f.still = dozing
         f.party = feeling == .party
         f.calm = reduceMotion
+        if let b = beam, b.phase == .squash { f.prep = CGFloat(sin(.pi / 2 * min(1, (now - b.since) / Teleport.squash))) }
         if let h = hopPrep { f.prep = CGFloat(sin(.pi / 2 * min(1, max(0, 1 - (h.at - now) / Self.prepTime)))) }
         f.impact = landBlow
         landBlow = 0
@@ -2455,7 +2753,7 @@ final class Bot: NSObject {
         // alert ending right now does not count.)
         let held = cardHold(alert: false) != nil
         // Claude Code comes first: Bip works while Claude works, and comes to you when Claude needs you.
-        if !wander {
+        if !wander, !inNotch {
             if let h = home, !NSScreen.screens.contains(where: { $0.frame.contains(h) }) { home = cornerPoint(near: pos) }   // display unplugged
             // Back to his spot first (or to where he moved aside), wherever he was interrupted, unless `held`.
             if let d = dodge {
@@ -2923,6 +3221,7 @@ final class Bot: NSObject {
     }
 
     private func updateParticles(_ dt: CGFloat) {
+        if inNotch { particles.removeAll(); return }            // they would fly off the top of the screen
         guard !particles.isEmpty else { return }
         for i in particles.indices {
             particles[i].age += dt
@@ -3038,7 +3337,7 @@ final class Bot: NSObject {
             }
         case .alert:
             // Three minutes on: he turns to you, worried.
-            if now - actStart > Self.alertWorry { tx = 0; ty = 0 } else { tx = bubbleSide * 0.85; ty = -0.3 }
+            if now - actStart > Self.alertWorry { tx = 0; ty = 0 } else { tx = bubbleSide * (inNotch ? 0.3 : 0.85); ty = inNotch ? 0.8 : -0.3 }
         case .sleep:
             tx = 0; ty = 0
         case .oops:
@@ -3214,6 +3513,7 @@ final class Bot: NSObject {
 
         blinkOf = nil
         if now < blinkUntil && (p.eyes == .open || p.eyes == .wide) { blinkOf = p.eyes; p.eyes = .closed }
+        if beam != nil { p.eyes = .happy; p.blush = true; blinkOf = nil }
         // The pointer resting on him (not just passing by): happy eyes.
         if let hs = hoverStart, now - hs > 0.4, act != .sleep, act != .dragged, act != .alert, feeling != .sulk, feeling != .dizzy {
             p.eyes = .happy; p.blush = true
@@ -3383,7 +3683,7 @@ final class Bot: NSObject {
         let u = unit, cx = (view.bounds.width / 2).rounded(), fp = feetPad + areaY
         // Sitting, the 3D's head is a little higher than the sprite's.
         let sitting = style == .pixel ? 8 : act == .sleep ? build.headAsleep : build.headWorking
-        var y = hanging ? fp - 6 - size.height : fp + lift + (pose.crouch ? sitting : build.head) * u + 6
+        var y = hanging || inNotch ? fp - 10 - size.height : fp + lift + (pose.crouch ? sitting : build.head) * u + 6
         var x = cx - size.width / 2 - bubbleSide * min(40, size.width / 3)
         let vf = screen(for: anchor).visible, ox = window.frame.minX, top = vf.maxY - window.frame.minY - 4
         if y + size.height > top {
@@ -3419,7 +3719,7 @@ final class Bot: NSObject {
             let arc = rows.reduce(NSRect.null) { $0.union($1) }
             let over = NSRect(origin: CGPoint(x: usual.minX, y: arc.maxY + 6), size: size)
             let under = NSRect(origin: CGPoint(x: hiding && !faded ? usual.minX : besideHim(size.width), y: arc.minY - 6 - size.height), size: size)
-            speechSpot = (hanging ? [under, over] : [over, under]).first(where: vf.contains)
+            speechSpot = (hanging || inNotch ? [under, over] : [over, under]).first(where: vf.contains)
             return
         }
         // Between the column and the edge of the screen behind him.
@@ -3485,6 +3785,12 @@ final class Bot: NSObject {
             isDragging = true
             chase = nil
             slide = nil
+            growing = nil
+            if inNotch {                // held where you took him, whatever his size
+                dragOffset = CGPoint(x: dragOffset.x * size / unit, y: dragOffset.y * size / unit)
+                stepOut(CACurrentMediaTime(), running: false)
+            }
+            updateLevel()
             jumpH = 0; jumpV = 0
             start(.dragged, CACurrentMediaTime(), .infinity)
             say(voice.grabbed.randomElement()!, 2)
@@ -3512,7 +3818,12 @@ final class Bot: NSObject {
                 dizzyFromDrag = true
                 say(voice.dizzy.randomElement()!, 2.5)
             }
-            pos = CGPoint(x: m.x + dragOffset.x, y: m.y + dragOffset.y)
+            if let n = notch {          // the closer to the notch, the smaller; and it opens for him
+                let d = n.distance(m)
+                shrink = NotchSpot.shrink(d, to: n.unit(build) / size)
+                if d < NotchSpot.near { openEar() } else if d > NotchSpot.near + 25 { ear.close(animated: !reduceMotion) }
+            }
+            pos = CGPoint(x: m.x + dragOffset.x * shrink, y: m.y + dragOffset.y * shrink)
             placeWindow()
         }
     }
@@ -3523,7 +3834,16 @@ final class Bot: NSObject {
         if wander { chase = nil }           // roaming, he has no corner to leap into: petted where he is
         if isDragging {
             isDragging = false
+            defer { updateLevel() }
             let m = NSEvent.mouseLocation, scr = screen(for: m)
+            if let n = notch, n.distance(m) < NotchSpot.near {
+                dizzyFromDrag = false
+                hopIn(now)
+                return
+            }
+            chooseCorner()
+            if shrink < 1 { growing = (shrink, now) }
+            ear.close(animated: !reduceMotion)
             if wander {
                 pos = clamp(pos, scr.visible)
                 setHome(pos)
@@ -3724,7 +4044,7 @@ final class Bot: NSObject {
         guard let menu = menuProvider?() else { return }
         // His space is above every window, menus included: step out of it while his menu is open.
         let fixed = fixedSpace?.contains(window) == true
-        if fixed { fixedSpace?.remove(window) }
+        if fixed { fixedSpace?.remove(window); fixedSpace?.remove(ear.window) }
         stack.stopTyping()
         menuUp = true
         defer { menuUp = false }

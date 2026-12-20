@@ -1235,6 +1235,8 @@ final class BubbleStack: NSView {
     /// The sessions that wait for you, their card not put away.
     private var waitingCards: Set<String> { Set(cardHeights.keys.filter { putAwayCards[$0] == nil }) }
     var waitingShown: Bool { !waitingCards.isEmpty }
+    /// One of them has news you have not read yet: it has just finished.
+    var telling: Bool { let now = Date(); return bubbles.values.contains { $0.announceUntil.map { $0 > now } ?? false } }
     /// A click on "+N".
     var onMore: (() -> Void)?
 

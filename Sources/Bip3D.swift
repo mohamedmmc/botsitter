@@ -160,6 +160,8 @@ final class Bip3D {
     /// and opening them again after it left SceneKit drawing his next frames with them shut.)
     private let lidCameraNode = SCNNode()
     static let openEyes = 4, shutEyes = 2
+    /// His shadows on the ground, which his picture leaves out (see `still`).
+    static let ground = 8
     private lazy var lidRenderer: SCNRenderer = {
         let r = SCNRenderer(device: device, options: nil)
         r.scene = scene
@@ -524,6 +526,34 @@ final class Bip3D {
         if on { lidBlinks += 1 }
     }
 
+    // MARK: - His picture
+
+    /// Him as the last update left him, drawn once off screen without his shadows, or them alone: what his teleport carries
+    /// away (see `Teleport`). By the renderer of his frames, whose shaders are ready. Waits for the graphics card: a few ms.
+    func still(shadows: Bool = false) -> (pixels: [UInt8], width: Int, height: Int, frame: CGRect)? {
+        guard pixelSize.width > 0, let cam = cameraNode.camera else { return nil }
+        let w = Int(pixelSize.width), h = Int(pixelSize.height)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: w, height: h, mipmapped: false)
+        d.usage = .renderTarget
+        d.storageMode = .shared
+        lastFrame?.waitUntilCompleted()
+        guard let tex = device.makeTexture(descriptor: d), let pd = pass(into: tex), let cb = queue.makeCommandBuffer() else { return nil }
+        let seen = cam.categoryBitMask
+        cam.categoryBitMask = shadows ? Self.ground : seen & ~Self.ground
+        SCNTransaction.flush()
+        renderer.render(atTime: CACurrentMediaTime() - startTime, viewport: CGRect(origin: .zero, size: pixelSize), commandBuffer: cb, passDescriptor: pd)
+        cb.commit()
+        cb.waitUntilCompleted()
+        cam.categoryBitMask = seen
+        SCNTransaction.flush()
+        lastFrame = cb
+        forceRender = true
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        tex.getBytes(&px, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        let half = areaSize.width / 2, size = CGSize(width: pixelSize.width / pixelScale, height: pixelSize.height / pixelScale)
+        return (px, w, h, CGRect(x: half - bipX - size.width / 2, y: 0, width: size.width, height: size.height))
+    }
+
     // MARK: - Scene
 
     private func buildCamera() {
@@ -844,6 +874,7 @@ final class Bip3D {
         if let g = makeShadowMesh() {
             floorNode.geometry = g
             floorNode.renderingOrder = -10
+            floorNode.categoryBitMask = Self.ground
             scene.rootNode.addChildNode(floorNode)
         }
         // Under him the key light's shadow used to darken his legs a little: the same, in their color.
@@ -862,6 +893,7 @@ final class Bip3D {
         blob.eulerAngles = SCNVector3(-CGFloat.pi / 2, 0, 0)
         blob.position = SCNVector3(0, 0.003, 0.02)
         blob.renderingOrder = -5
+        blob.categoryBitMask = Self.ground
         scene.rootNode.addChildNode(blob)
     }
 

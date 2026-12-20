@@ -101,6 +101,7 @@ final class Bot: NSObject {
     /// Off (default): Bip stays where you put him. On: he roams the screen like before.
     var wander = false {
         didSet {
+            chase = nil
             if wander { dodge = nil; hide = nil; slide = nil }      // roaming: he has no spot to keep clear
             // Back to his corner within a second, whatever he was doing out there: working for Claude, he would stay
             // in the middle of the screen until the work ends.
@@ -157,8 +158,13 @@ final class Bot: NSObject {
     private var walkDir = CGPoint(x: 1, y: 0)
     private var running = false
     private var followCursor = false
-    private var followCorner = false        // "Come here": runs to the corner nearest the pointer, wherever it goes
     private var called = false              // "Come here", roaming: on his way to the pointer, whatever is on show
+    /// "Come here": running after your pointer, then at your heels (see `runAfterYou`). `left`: seconds before he gives up.
+    private struct Chase { let since: Double; var left = 12.0, caught = false }
+    private var chase: Chase?
+    private static let heelTime = 8.0       // how long he stays at your heels, waiting for a click
+    private static let leash: CGFloat = 60  // how far the pointer may go from him before he runs again
+    private var menuUp = false              // his menu is open: he holds still under it
     private var greetOnArrive = false
     private var wakeOnAnyInput = false
     /// Asleep (in his corner, or behind his edge: `hideNap`), with nobody at the Mac for `unwatchedAfter` (no key,
@@ -625,27 +631,123 @@ final class Bot: NSObject {
         placeWindow()
     }
 
-    /// Roaming: walks to the pointer. Otherwise he runs to the corner nearest the pointer (followed on the way:
-    /// chosen from the menu bar, the pointer is still up there), his corner from now on. With Reduce motion he does
-    /// not run: a second later, the time for the pointer to come down from the menu, he is there.
+    /// He runs after the pointer, wherever it goes. Click anywhere: he leaps into the nearest corner, his from now on.
+    /// Left alone, he runs back to his own. With Reduce motion he does not run: a second later, the time for the
+    /// pointer to come down from the menu, he is in the corner nearest to it.
     func comeHere() {
-        guard reduceMotion else { come(); return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.come() }
+        guard reduceMotion else { startChase(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.comeWithoutRunning() }
     }
 
-    private func come() {
+    private func startChase() {
+        guard !isDragging else { return }
+        leaveHidingPlace()
+        let now = CACurrentMediaTime()
+        chase = Chase(since: now)
+        start(.walk, now, .infinity)
+        running = true
+    }
+
+    private func comeWithoutRunning() {
         let now = CACurrentMediaTime()
         guard !wander else { visitCursor(now, run: false); called = true; return }
+        leaveHidingPlace()
+        start(.walk, now, 30)
+        target = cornerPoint(near: mouse)
+        greetOnArrive = true
+    }
+
+    private func leaveHidingPlace() {
         peekOut = false
         dodge = nil
         hide = nil
         slide = nil
         visit = nil
-        start(.walk, now, 30)
-        target = cornerPoint(near: mouse)
-        running = true
-        followCorner = true
-        greetOnArrive = true
+    }
+
+    /// Points per second: across any screen in about a second and a half.
+    private var chaseSpeed: CGFloat { max(1050, screen(for: pos).visible.width * 0.7) }
+
+    /// The chase, tick by tick. He runs under the pointer, then stands there looking at it: close enough to be
+    /// clicked, and still as long as it stays near (it has to reach him). He runs again once it is gone.
+    private func runAfterYou(_ now: Double, _ dt: CGFloat) {
+        guard var c = chase else { return }
+        if clicked(since: c.since, now) { sendOff(now); return }
+        // Under your finger or his menu, he holds still. Arrived, so does a card waiting for an answer: you are about
+        // to click it. (On the run, it may sweep under the pointer: that stops nobody.)
+        let pinned = mouseIsDown || menuUp
+        let held = pinned || (c.caught && act != .walk && (bubbleHovered || !stack.answerFrames.isEmpty))
+        if !held { c.left -= min(0.5, tickGap) }
+        chase = c
+        guard c.left > 0, !reduceMotion else {
+            chase = nil
+            nextActivity(now)                   // back to his corner first
+            requestCheck("rentré dans son coin", after: 1)
+            return
+        }
+        let asks = claudeMode == .waiting && !alertAcknowledged
+        let spot = cursorSpot()
+        if act == .walk {
+            target = spot
+            guard !pinned, step(to: spot, top: chaseSpeed, dt) else { return }
+            if c.caught { start(asks ? .alert : .idle, now, .infinity); return }
+            (c.left, c.caught) = (Self.heelTime, true)
+            chase = c
+            wave(now, UserDefaults.standard.bool(forKey: "chaseClicked") ? voice.greet.randomElement()! : txt.clickMe)
+        } else if !c.caught || (!held && hypot(spot.x - pos.x, spot.y - pos.y) > Self.leash
+                                && !spriteRect.insetBy(dx: -Self.leash, dy: -Self.leash).contains(mouse)) {
+            start(.walk, now, .infinity)
+            running = true
+        } else if now > actEnd || (act != .wave && (act == .alert) != asks) {
+            start(asks ? .alert : .idle, now, .infinity)
+        }
+    }
+
+    /// A click anywhere, since he was called, sends him off as soon as the button goes down: the click itself is for what
+    /// is under it. On him or on a bubble, only once it is released: he may be dragged, and a card's button must get its
+    /// click. (The first instants don't count: a double click in his menu.)
+    private func clicked(since start: Double, _ now: Double) -> Bool {
+        func ago(_ a: CGEventType, _ b: CGEventType) -> Double {
+            min(CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: a),
+                CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: b))
+        }
+        guard !mouseIsDown, !menuUp, ago(.leftMouseDown, .rightMouseDown) < now - start - 0.3 else { return false }
+        guard bubbleHovered || spriteRect.insetBy(dx: -2, dy: -2).contains(mouse) else { return true }
+        return NSEvent.pressedMouseButtons == 0 && ago(.leftMouseUp, .rightMouseUp) > 0.15
+    }
+
+    /// The chase is over: into the corner nearest to where he stands (roaming, he goes on with his stroll).
+    private func sendOff(_ now: Double) {
+        UserDefaults.standard.set(true, forKey: "chaseClicked")
+        lastExcite = now
+        chase = nil
+        guard !wander else { nextActivity(now); return }
+        leapIntoCorner(near: pos, on: screen(for: pos), now)
+        start(.idle, now, 1.8)
+    }
+
+    /// What can't cut the chase short (Claude at work, a session over…): it waits, or goes without.
+    private func afterChase(_ a: Act) -> Bool { chase != nil && ![.walk, .idle, .wave, .alert, .dragged].contains(a) }
+
+    /// Asked for something else from his menu during the chase: he leaps back into his corner and does it there.
+    private func dropChase(_ now: Double) {
+        guard chase != nil else { return }
+        chase = nil
+        if !wander, let h = home { leap(to: h, now) }
+    }
+
+    /// Flies to `p` in an arc, fast then settling, as if pulled by a magnet (see `followThrow`). How long it takes.
+    @discardableResult
+    private func leap(to p: CGPoint, _ now: Double) -> Double {
+        let d = hypot(p.x - pos.x, p.y - pos.y), flight = min(0.45, max(0.2, Double(d) / 1600))
+        if d > 1 { slideTo(p, flight, now, easeOut: true) }
+        return flight
+    }
+
+    /// Into the corner of `scr` nearest `p`, his from now on.
+    private func leapIntoCorner(near p: CGPoint, on scr: NSScreen, _ now: Double) {
+        setHome(cornerPoint(near: p, on: scr))
+        requestCheck("posé dans son coin", after: leap(to: home ?? pos, now) + 0.6)
     }
     func dance() { fromMenu(startDance) }
 
@@ -653,6 +755,7 @@ final class Bot: NSObject {
     /// out into his corner first, and goes back in once it is over, if his corner is still taken (as after a hello).
     private func fromMenu(_ what: (Double) -> Void) {
         let now = CACurrentMediaTime()
+        dropChase(now)
         if hiding, let h = hide {
             visit = (h, false)
             calledFrom = nil
@@ -887,6 +990,7 @@ final class Bot: NSObject {
     private func setHome(_ p: CGPoint, chosen: Bool = true) {
         let c = cornerPoint(near: p)
         home = c
+        chase = nil
         dodge = nil
         hide = nil
         slide = nil
@@ -938,7 +1042,7 @@ final class Bot: NSObject {
         guard let h = home else { return }
         let c = cornerPoint(near: h)
         home = c
-        guard hypot(c.x - h.x, c.y - h.y) > 0.5, !wander, !isDragging, act != .dragged else { return }
+        guard hypot(c.x - h.x, c.y - h.y) > 0.5, !wander, !isDragging, act != .dragged, chase == nil else { return }
         if hide != nil {
             hide?.door = c
             dodge = c
@@ -989,6 +1093,7 @@ final class Bot: NSObject {
             napAsked = nap
             return
         }
+        dropChase(now)
         if act == .sleep { wakeUp(now) } else { startSleep(now, long: true) }
     }
 
@@ -1097,7 +1202,7 @@ final class Bot: NSObject {
         // Not while he moves or is held, nor while the screen itself moves (a slide, Mission Control, a drag), nor
         // in the middle of a sulk.
         if isDragging || mouseIsDown || NSEvent.pressedMouseButtons != 0 || act == .walk || act == .oops
-            || act == .dragged || slide != nil || deskRun != nil || lookUpTarget > 0.5 || content.busy || greeting {
+            || act == .dragged || chase != nil || slide != nil || deskRun != nil || lookUpTarget > 0.5 || content.busy || greeting {
             checkAt = now + 0.4
             return
         }
@@ -1621,13 +1726,9 @@ final class Bot: NSObject {
         let now = CACurrentMediaTime()
         let p = ScreenCorners.point(name, on: screen(for: anchor))
         if hiding { hide = nil; peekOut = false }
-        setHome(p)
-        let c = home ?? pos, d = hypot(c.x - pos.x, c.y - pos.y)
-        let flight = min(0.45, max(0.2, Double(d) / 1600))
-        if d > 1 { slideTo(c, flight, now, easeOut: true) }
+        leapIntoCorner(near: p, on: screen(for: anchor), now)
         start(.idle, now, 1.8)
         hop(0.6)
-        requestCheck("posé dans son coin", after: flight + 0.6)
     }
 
     /// For `GET /state` (in `esquive`): his rhythms, mood and quiet mode.
@@ -1854,11 +1955,11 @@ final class Bot: NSObject {
     /// On the run for more than a moment ("Come here", a stroll), his window takes his bubbles along, and their glass
     /// is rendered again at each step, 60 times a second. They are put away for the run and back as he arrives, or
     /// as soon as Claude needs you: a card that waits for you always shows. Not for a dash aside (0.4 s): they
-    /// would only flash.
+    /// would only flash. (After your pointer he runs much faster: from 0.15 s away.)
     private func putBubblesAway() {
         if act != .walk || claudeMode == .waiting {
             if stack.isHidden { stack.isHidden = false }
-        } else if !stack.isHidden, walkSpeed > 0, let t = target, hypot(t.x - pos.x, t.y - pos.y) > walkTop * 0.5 {
+        } else if !stack.isHidden, walkSpeed > 0, let t = target, hypot(t.x - pos.x, t.y - pos.y) > walkTop * (chase != nil ? 0.15 : 0.5) {
             stack.isHidden = true
         }
     }
@@ -1953,7 +2054,7 @@ final class Bot: NSObject {
         }
 
         if now - lastClockCheck > 1 && window.backingScaleFactor != scale { resetImages() }
-        if !isDragging && now - lastClockCheck > 1 && !NSScreen.screens.contains(where: { $0.frame.contains(anchor) }) {
+        if !isDragging && chase == nil && now - lastClockCheck > 1 && !NSScreen.screens.contains(where: { $0.frame.contains(anchor) }) {
             ScreenGeometry.forget()
             screenGone()        // his display went away: to his corner on the main one
         }
@@ -2202,6 +2303,7 @@ final class Bot: NSObject {
     /// gone from one frame to the next: the feeling goes on at most `feelingGrace`, ends (its extras fade out),
     /// then the work begins. Anything else (an "oops", a grab) still ends it at once, as softly.
     private func start(_ a: Act, _ now: Double, _ duration: Double, waits: Bool = true) {
+        if afterChase(a) { return }
         if waits, a == .code || a == .alert, feeling != nil {
             let at = min(actEnd, now + Self.feelingGrace)
             if at > now {
@@ -2218,7 +2320,6 @@ final class Bot: NSObject {
         actEnd = now + duration
         beatIndex = -1
         followCursor = false
-        followCorner = false
         called = false
         greetOnArrive = false
         wakeOnAnyInput = false
@@ -2232,6 +2333,7 @@ final class Bot: NSObject {
 
     /// `a` for `duration`, with `f` on his face meanwhile.
     private func feel(_ f: Feeling, _ a: Act, _ now: Double, _ duration: Double) {
+        if afterChase(a) { return }
         start(a, now, duration)
         feeling = f
     }
@@ -2529,7 +2631,6 @@ final class Bot: NSObject {
     private func arrive(_ now: Double) {
         let greet = greetOnArrive, aside = dodgeWalk
         followCursor = false
-        followCorner = false
         greetOnArrive = false
         dodgeWalk = false
         if !wander && !aside {                      // a spot he only moved to while his own is covered stays temporary
@@ -2544,6 +2645,22 @@ final class Bot: NSObject {
         } else {
             nextActivity(now)
         }
+    }
+
+    /// One step of a walk or a run towards `t`, at most at `top` points per second; true once there. Off at once
+    /// (full speed in about 0.1 s), then braking over the last stretch: he slows into his spot instead of stopping dead.
+    private func step(to t: CGPoint, top: CGFloat, _ dt: CGFloat) -> Bool {
+        let dx = t.x - pos.x, dy = t.y - pos.y, d = hypot(dx, dy)
+        let brake = max(2 * unit, top * 0.09)
+        walkSpeed += (top * min(1, max(0.3, d / brake)) - walkSpeed) * min(1, dt * 20)
+        walkTop = top
+        let step = walkSpeed * dt
+        guard d > max(1.5, step) else { pos = t; return true }
+        pos.x += dx / d * step
+        pos.y += dy / d * step
+        walkDir = CGPoint(x: dx / d, y: dy / d)
+        if abs(dx) > 0.5 { facing = dx > 0 ? 1 : -1 }
+        return false
     }
 
     /// How long he squashes down before a wanted jump (`prep`). A start (the "oops") has none.
@@ -2586,34 +2703,18 @@ final class Bot: NSObject {
             if still { start(p.act, now, p.duration, waits: false) }
         }
 
+        if chase != nil { runAfterYou(now, dt); return }
         switch act {
         case .walk:
             // Roaming, he stops where he is as soon as a card shows buttons or the pointer is on a bubble. Called,
             // he comes all the same.
             if wander, !called, cardHold(alert: false) != nil { start(.idle, now, 2); return }
             if followCursor { target = cursorSpot() }
-            if followCorner { target = cornerPoint(near: mouse) }
             guard let t = target else { nextActivity(now); return }
             if reduceMotion { pos = t; arrive(now); return }
-            let dx = t.x - pos.x, dy = t.y - pos.y
-            let d = hypot(dx, dy)
-            // Off at once (full speed in about 0.1 s), then braking over the last stretch: he slows into his
-            // spot instead of stopping dead. A dash aside still takes 0.4 s at most.
+            // A dash aside still takes 0.4 s at most.
             let top = dodgeWalk ? max(26 * unit, dodgeSpeed) : (running ? 26 : 11) * unit
-            let brake = max(2 * unit, top * 0.09)
-            walkSpeed += (top * min(1, max(0.3, d / brake)) - walkSpeed) * min(1, dt * 20)
-            walkTop = top
-            let step = walkSpeed * dt
-            if d <= max(1.5, step) {
-                pos = t
-                arrive(now)
-            } else {
-                pos.x += dx / d * step
-                pos.y += dy / d * step
-                walkDir = CGPoint(x: dx / d, y: dy / d)
-                if abs(dx) > 0.5 { facing = dx > 0 ? 1 : -1 }
-                if now > actEnd { arrive(now) }
-            }
+            if step(to: t, top: top, dt) || now > actEnd { arrive(now) }
 
         case .sleep:
             let idle = userIdle(now)
@@ -3329,6 +3430,7 @@ final class Bot: NSObject {
         let m = NSEvent.mouseLocation
         if !isDragging, hypot(m.x - dragStart.x, m.y - dragStart.y) > 4 {
             isDragging = true
+            chase = nil
             slide = nil
             jumpH = 0; jumpV = 0
             start(.dragged, CACurrentMediaTime(), .infinity)
@@ -3365,6 +3467,7 @@ final class Bot: NSObject {
     func mouseUp(_ e: NSEvent) {
         mouseIsDown = false
         let now = CACurrentMediaTime()
+        if wander { chase = nil }           // roaming, he has no corner to leap into: petted where he is
         if isDragging {
             isDragging = false
             let m = NSEvent.mouseLocation, scr = screen(for: m)
@@ -3375,11 +3478,7 @@ final class Bot: NSObject {
                 // Locked to a corner: the one he was dropped nearest, or thrown towards (a flick), on the
                 // screen under the pointer. He flies there, fast then settling, as if pulled by a magnet.
                 let v = now - lastDrag.at < 0.08 ? dragVel : .zero
-                setHome(cornerPoint(near: CGPoint(x: pos.x + v.x * 0.2, y: pos.y + v.y * 0.2), on: scr))
-                let c = home ?? pos, d = hypot(c.x - pos.x, c.y - pos.y)
-                let flight = min(0.45, max(0.2, Double(d) / 1600))
-                if d > 1 { slideTo(c, flight, now, easeOut: true) }
-                requestCheck("posé dans son coin", after: flight + 0.6)
+                leapIntoCorner(near: CGPoint(x: pos.x + v.x * 0.2, y: pos.y + v.y * 0.2), on: scr, now)
             }
             lastExcite = now
             if dizzyFromDrag {
@@ -3391,6 +3490,9 @@ final class Bot: NSObject {
                 hop(0.6)
                 say(voice.dropped.randomElement()!, 2.2)
             }
+        } else if chase != nil, !wander {
+            sendOff(now)
+            say(voice.dropped.randomElement()!, 2.2)
         } else if hiding {
             comeOut(now)                    // a click on the bit that shows: out he pops
         } else if e.clickCount >= 2 {
@@ -3570,6 +3672,8 @@ final class Bot: NSObject {
         // His space is above every window, menus included: step out of it while his menu is open.
         let fixed = fixedSpace?.contains(window) == true
         if fixed { fixedSpace?.remove(window) }
+        menuUp = true
+        defer { menuUp = false }
         if let e { NSMenu.popUpContextMenu(menu, with: e, for: view) } else { menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
         if fixed { updateFixedSpace() }
     }

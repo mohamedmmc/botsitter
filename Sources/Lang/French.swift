@@ -3,6 +3,7 @@ import Foundation
 struct French: Texts {
     // MARK: Menu
     let comeHere = "Viens ici"
+    let clickMe = "Clique, et je file dans le coin !"
     let dance = "Danse"
     let code = "Code"
     let nap = "Dodo"

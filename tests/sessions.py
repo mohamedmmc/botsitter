@@ -46,12 +46,13 @@ bip('item', 'Français'); check('retour au français', bip.item('Quitter Botsitt
 story('caresse et long trajet'); r = bip('pet'); check('clic sur Bip : il le prend', r == 'ok', r); bip.far(); calm()
 for i in range(3): hook(i, 'UserPromptSubmit', prompt='a')
 check('trois sessions, trois bulles', until(lambda: len(bip('rows')['ordre']) == 3, 5))
-start = bip('bot')['coin']; bip('mouse', X1 - 40, Y1 - 40); bip('tile', 0); T = bip('track', 15, 1); bip.far()
+start = bip('bot')['coin']; bip('mouse', X1 - 40, Y1 - 40); bip('tile', 0); T = bip('track', 6, 1); bip('pet'); bip('track', 1); bip.far()
 steps = [distance(a, b) for a, b in zip(T, T[1:])]; moving = [i for i, s in enumerate(steps, 1) if s > .3]
-check('« Viens ici » : il traverse et change de coin', bip('bot')['coin'] != start and distance(T[0], T[-1]) > 500, f'{start} → {bip("bot")["coin"]}, {distance(T[0], T[-1]):.0f} pt')
-# Un Mac chargé saute des images : c'est la vitesse qui ne doit pas sauter (60 pt pour une image de 1/60 s).
-jump = max((steps[i - 1] / max(1, (T[i][0] - T[i - 1][0]) * 60) for i in moving), default=999)
-check('en courant, sans sauter d’un point à l’autre', jump < 60, f'{jump:.0f} pt par image au plus')
+check('« Viens ici », puis un clic : il traverse et change de coin', bip('bot')['coin'] != start and distance(T[0], T[-1]) > 500, f'{start} → {bip("bot")["coin"]}, {distance(T[0], T[-1]):.0f} pt')
+# Un Mac chargé saute des images : c'est la vitesse qui ne doit pas sauter, regardée sur un dixième de seconde (il
+# traverse l'écran en une seconde environ).
+def speed(a): b = next((f for f in T if f[0] >= a[0] + .1), None); return distance(a, b) / (b[0] - a[0]) if b else 0
+fast = max(map(speed, T)); check('en courant, sans sauter d’un point à l’autre', 0 < fast < 1.7 * max(1500, X1 - X0), f'{fast:.0f} pt/s au plus')
 check('bulles rangées pendant le trajet', sum(T[i][4] == 0 for i in moving) > len(moving) / 2)
 check('et revenues à l’arrivée', until(lambda: bip('track', .05)[-1][4] == 1, 4))
 
@@ -100,6 +101,7 @@ check('discret : ni parole ni confettis', not b['parole'] and not b['confettis']
 
 story('balade'); WANDER = "Se balade sur l'écran"; bip.far(); calm(); bip('item', WANDER); check('activée', on(WANDER)); T, walks, end = [], 0, time.time() + 90
 while time.time() < end and walks < 2:
+    if bip('bot')['act'] == 'sleep': bip('pet'); bip.far()          # la nuit, il s'endort bien plus souvent : une caresse le réveille
     t = bip('track', 15, 1); walks += any(distance(a, b) > .3 for a, b in zip(t, t[1:])); T += t
 check('il se promène', walks >= 2, f'{walks} trajets'); check('toujours dans l’écran', all(X0 - 2 <= f[1] <= X1 + 2 and Y0 - 2 <= f[2] <= Y1 + 2 for f in T))
 end = time.time() + 60

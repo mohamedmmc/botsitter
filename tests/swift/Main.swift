@@ -52,6 +52,7 @@ func click(_ v: NSView, _ r: NSRect) -> String {
         return takesMouse() ? "touche \(under().map { "\(type(of: $0))" } ?? "rien")" : "la fenêtre ne prend pas la souris, ou bouton inactif"
     }
     let p = at()
+    tClicked = CACurrentMediaTime()
     if v is NSButton {          // un bouton attend lui-même que la souris se relève
         app.postEvent(event(.leftMouseUp, p, w), atStart: false)
         w.sendEvent(event(.leftMouseDown, p, w))
@@ -113,8 +114,10 @@ func run(_ c: [String]) -> Any {
         guard let b = stack.tBubble(c[2]), let (v, r) = b.tTarget(c[1]) else { return "absent" }
         return click(v, r)
     case "clickmark": guard let m = bot.tMark else { return "absente" }; return click(m.tDisc, m.tDisc.bounds)
+    case "clickat": tMouse = CGPoint(x: Double(c[1])!, y: Double(c[2])!); tClicked = CACurrentMediaTime(); return "ok"     // un clic ailleurs que sur lui
     case "pet":
         guard over() else { return "ne prend pas la souris" }
+        tClicked = CACurrentMediaTime()
         w.sendEvent(event(.leftMouseDown, w.convertPoint(fromScreen: onHim), w))
         w.sendEvent(event(.leftMouseUp, w.convertPoint(fromScreen: onHim), w))
         return "ok"

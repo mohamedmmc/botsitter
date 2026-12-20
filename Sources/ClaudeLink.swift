@@ -378,7 +378,8 @@ final class EventServer {
     /// `GET /test/swipe/gauche` (or droite, haut, bas: the fingers' way): plays a quick swipe as if on the trackpad.
     /// `GET /test/bureau/gauche`: a desktop switch with no swipe (keyboard, Dock).
     var onSpaceTest: ((_ swipe: Bool, _ word: String) -> Void)?
-    /// `GET /test/oups` (look under Bip now), `/test/pardon` (as if his spot were covered), `/test/cache` (hide).
+    /// `GET /test/oups` (look under Bip now), `/test/pardon` (as if his spot were covered), `/test/cache` (hide),
+    /// `/test/viens` ("Come here").
     var onTest: ((String) -> Void)?
 
     func start() {
@@ -762,6 +763,7 @@ final class ClaudeLink {
             case "oups": self?.bot.testDodge(force: false)
             case "pardon": self?.bot.testDodge(force: true)
             case "cache": self?.bot.testHide()
+            case "viens": self?.bot.comeHere()
             case let w where w.hasPrefix("coin-"): self?.bot.testCorner(String(w.dropFirst(5)))
             case let w where w.hasPrefix("cache-"): self?.bot.testHide(String(w.dropFirst(6)))
             case let w where w.hasPrefix("emo-"): self?.bot.testFeeling(String(w.dropFirst(4)))

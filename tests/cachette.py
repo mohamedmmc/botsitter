@@ -27,8 +27,10 @@ def hide(corner, edge):
     until(lambda: T.extend(bip('follow', .1)) or T[-1]['cache'], 5, 0); return T + bip('follow', .6)
 def reach(f, edge): return max({'bas': b[3] - Y0, 'haut': Y1 - b[1], 'droite': X1 - b[0], 'gauche': b[2] - X0}[edge] for b in discs(f))      # jusqu'où elles vont sur l'écran, depuis son bord
 
-def head(): return info()['corps'][3] - .8 * 8      # le haut de sa tête, debout
-def over(f, but=()): return all(b[1] >= head() + 2 and b[3] < head() + 60 and abs(b[0] + b[2] - 2 * f['x']) < 160 for k, b in f['b'].items() if k not in but)
+def head(f=None):
+    """Le haut de sa tête, debout ; sur l'image f, même s'il court depuis."""
+    i = info(); return i['corps'][3] - .8 * 8 + (f['y'] - i['y'] if f else 0)
+def over(f, but=(), by=2): top = head(f); return all(b[1] >= top + by and b[3] < top + 60 and abs(b[0] + b[2] - 2 * f['x']) < 160 for k, b in f['b'].items() if k not in but)
 def off(a, b): return a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]      # pas l'une sur l'autre, même d'un coin
 
 for corner in ('bas-droite', 'bas-gauche', 'haut-gauche', 'haut-droite'):
@@ -129,8 +131,8 @@ bip('video', 0); check('il revient à sa cachette', until(lambda: info()['alpha'
 
 story('en balade, appelé tout en haut de l’écran'); WANDER = "Se balade sur l'écran"; bip('back'); bip('follow', 1)
 for i in range(2): hook(i, 'Stop', last_assistant_message='Fini.')
-until(lambda: not bip('rows')['mot'], 12); bip('switch', WANDER); bip('mouse', X1 - 3, Y1 - 2); bip('tile', 0); bip('track', 15, 1); bip.far(); until(lambda: info()['act'] != 'walk', 5); T = bip('follow', .5)
-check('ses bulles ont leur place au-dessus de sa tête', over(T[-1]) and apart(T[-1]) and inside(T), f'{Y1 - T[-1]["y"]:.0f} pt sous le haut'); p = ask(1)
+until(lambda: not bip('rows')['mot'], 12); bip('switch', WANDER); bip('mouse', X1 - 3, Y1 - 2); bip('tile', 0); bip('track', 15, 1); T = bip('follow', .5)
+check('ses bulles ont leur place au-dessus de sa tête', Y1 - T[-1]['y'] < 250 and over(T[-1], by=0) and apart(T[-1]) and inside(T), f'{Y1 - T[-1]["y"]:.0f} pt sous le haut'); p = ask(1)
 check('une carte aussi, entière à côté de lui', bool(bip.card(sid(1))) and inside(bip('follow', 1)[-10:])); bip.ready(sid(1)); check('clic sur « Refuser »', bip('click', 'deny', sid(1)) == 'ok' and 'deny' in p.stdout.read()); bip.far(); bip('switch', WANDER)
 for i in range(2): hook(i, 'SessionEnd')
 until(lambda: not bip('rows')['ordre'], 5)

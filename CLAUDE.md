@@ -15,6 +15,7 @@
 - Tout changement arrive sur `main` par une pull request GitHub (`mohamedmmc/botsitter`). Jamais de commit, de merge ni de push direct sur `main`.
 - Dès qu'une pull request est fusionnée, lancer `./release.sh` : Mohamed doit toujours avoir en release la dernière version de `main`. Vérifier ensuite que `version` dans `/state` donne le commit de `main` qui vient d'être fusionné.
 - La fusion publie aussi l'image disque en release GitHub (`.github/workflows/release.yml`, quelques minutes) : c'est ce que les autres téléchargent. Vérifier qu'elle est bien sortie (`gh release list`).
+- Puis lancer `./signer.sh` : il attend cette image, la contrôle et signe sa fiche. Sans signature, « Mettre à jour Botsitter » refuse la version chez tout le monde et renvoie au téléchargement. La clé est dans le trousseau de ce Mac : ne jamais l'afficher, ni la mettre dans un fichier, dans le dépôt ou chez GitHub.
 - Dans les scripts, écrire `${NOM}` quand un caractère non ASCII suit (« … », « é ») : en UTF-8, le bash de macOS le prend pour la suite du nom.
 - Un changement de comportement se teste dans `tests/` (`./tests/run.sh`), sur ce Mac avant la pull request puis sur ceux de GitHub. `tests/installation.sh` ne tourne que chez GitHub.
 - Une fonctionnalité finie qui reste sur une branche n'est pas livrée : proposer sa pull request plutôt que de la laisser dormir.

@@ -13,6 +13,8 @@ let coral = Color(red: 0.851, green: 0.467, blue: 0.341), ink = Color(red: 0.24,
 
 // Ses portraits dans l'installateur : faits d'abord, à côté du programme, où la suite les trouvera.
 if CommandLine.arguments.contains("portraits") { SetupArt.render(to: work); exit(0) }
+// Ses boucles dans l'encoche ouverte, pour le Bip d'essai : « equipe ronin ».
+if CommandLine.arguments.contains("equipe") { TeamArt.render(to: work, CommandLine.arguments.compactMap(Hero.init(rawValue:))); exit(0) }
 
 // MARK: Bip, image par image
 

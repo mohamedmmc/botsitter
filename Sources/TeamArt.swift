@@ -42,6 +42,17 @@ enum TeamArt {
         }.map { Strip(image: $0, count: n) }
     }
 
+    /// Its pictures one after the other, for `seconds` or so: macOS turns them by itself, 15 a second, and nothing is drawn here.
+    static func loop(_ s: Strip, during seconds: Double) -> CAAnimation {
+        let a = CAKeyframeAnimation(keyPath: "contentsRect"), w = 1 / CGFloat(s.count)
+        a.values = (0..<s.count).map { NSValue(rect: NSRect(x: CGFloat($0) * w, y: 0, width: w, height: 1)) }
+        a.calculationMode = .discrete
+        a.duration = Double(s.count) / fps
+        a.repeatCount = Float((seconds / a.duration).rounded(.up))
+        a.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 30, preferred: Float(fps))
+        return a
+    }
+
     /// The notch is closed for a while, or he has left it.
     static func forget() { strips = [:] }
 

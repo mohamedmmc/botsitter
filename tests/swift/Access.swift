@@ -10,9 +10,10 @@ extension AppDelegate {
 //// Bot.swift
 var tMouse = CGPoint(x: -5000, y: -5000), tPressed = 0      // la souris des essais, jamais la vraie
 var tClicked = -1e6                                         // quand le dernier clic a eu lieu
+var tTyped = -1e6                                           // jusqu'à quand l'essai tape au clavier
 func tIdle(_ s: CGEventSourceStateID, eventType: CGEventType) -> Double {
     switch eventType {
-    case .keyDown: return 1e5
+    case .keyDown: return max(0, CACurrentMediaTime() - tTyped)
     case .leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp: return CACurrentMediaTime() - tClicked
     default: return 0
     }
@@ -51,6 +52,9 @@ extension Bot {
     var tMore2: MorePill { team.more }
     func tReduce(_ on: Bool) { setReduceMotion(on) }
     func tFull(_ app: String?) { fullScreenApp = app }
+    func tLookBeside() { lookBeside(after: 0) }
+    func tLater(_ s: Double) { limitNews.forget(Date() + s) }
+    func tLookLimits() { ClaudeUsage.shared.tForget(); limitsAt = 0 }
     func tVideo(_ on: Bool) { video.tSet(on) }
     func tUnseen(_ on: Bool) { setUnseen("essai", on) }
     /// Tout ce que ce personnage peut dire, par moment.
@@ -111,6 +115,12 @@ extension SessionBubble {
         return [f.minX, f.minY, f.maxX, f.maxY].map(Double.init)
     }
 }
+
+//// ClaudeUsage.swift
+extension ClaudeUsage { func tForget() { readAt = nil } }       // il peut redemander tout de suite
+
+//// MenuBarRoom.swift
+var tFree: MenuBarRoom.Free?, tLooks = 0        // ce que l'essai dit de la barre des menus, et combien de fois Bip a regardé
 
 //// CardReply.swift
 extension AnswerField { var tText: NSTextView { text } }

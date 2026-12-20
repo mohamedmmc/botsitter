@@ -40,6 +40,12 @@ Claude wants to run a command? Bip shows you which one. Click **Allow** or **Den
   </tr>
 </table>
 
+**Got a Mac with a notch?** Bip can live in there. A colored dot per session tells you how it's going. Point at him and the notch opens: one character per session, and what each one is doing.
+
+<p align="center">
+  <img src="docs/images/en/encoche.webp" width="840" alt="The notch, open: four characters side by side, one per Claude session, with what each one is doing">
+</p>
+
 ## 🚀 Install in 3 steps
 
 ### 1. Paste this in Terminal
@@ -113,11 +119,20 @@ On a Mac with a notch, he can also live in there, tiny: choose **Notch** in the 
 </details>
 
 <details>
+<summary><b>What do the dots in the notch mean?</b></summary>
+<br>
+
+One dot per session, as soon as you have two: 🟠 working, 🔴 waiting for you, 🟢 done, 🟡 something went wrong.
+
+A small red ring above them? You're close to a limit of your Claude plan. Bip tells you which one at 90%, and when it starts over.
+</details>
+
+<details>
 <summary><b>Why does he ask for two permissions?</b></summary>
 <br>
 
 - **Input Monitoring**: to run along with you when you switch desktops. He follows that gesture, not what you type.
-- **Screen Recording**: to see if he's covering something, and move over. He only looks right beneath himself, and never keeps or sends anything.
+- **Screen Recording**: to see if he's covering something, and move over. He only looks right beneath himself, or at the menu bar when he lives in the notch, and never keeps or sends anything.
 </details>
 
 <details>
@@ -131,7 +146,9 @@ No. What your Claude sessions tell Bip stays on your Mac. Once a day, he just as
 <summary><b>How do I update?</b></summary>
 <br>
 
-Bip tells you. Click **Download Botsitter…** in his menu, or paste the line from step 1 again. Double-click **Install Botsitter**, then click **Update**. Your settings are kept.
+Bip tells you. Click **Update Botsitter** in his menu: he downloads the new version, checks that it's the real one, installs it and comes back on his own. Your settings and permissions are kept.
+
+On 2.8 or older? One last time, paste the line from step 1 again, double-click **Install Botsitter**, then click **Update**.
 </details>
 
 <details>

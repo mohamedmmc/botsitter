@@ -9,10 +9,14 @@ for home in [NSHomeDirectory(), FileManager.default.homeDirectoryForCurrentUser.
 
 var opened: [String] = []
 func tReveal(bundleID: String?, tty: String?) { opened.append("\(bundleID ?? "?") \(tty ?? "-")") }
+var launched: [String] = []
+func tLaunch(_ app: URL, _ conf: NSWorkspace.OpenConfiguration, _ then: @escaping (Bool) -> Void) { launched.append(app.path); then(ProcessInfo.processInfo.environment["LANCEMENT"] != "raté") }
 @discardableResult func tOpen(_ url: URL) -> Bool { opened.append(url.absoluteString); return true }
 
 let d = TestDefaults.shared
 d.set(true, forKey: "setupDone"); d.set(false, forKey: "sound"); d.set(false, forKey: "dodge"); d.set(true, forKey: "claudeCodeOffered")
+if let t = ProcessInfo.processInfo.environment["DITES"] { d.set(Data(t.utf8), forKey: "limitsTold") }        // les limites déjà annoncées au lancement d'avant
+if let t = ProcessInfo.processInfo.environment["REVENU"] { d.set("1.31", forKey: "updatedTo"); d.set(t, forKey: "updateOld") }     // il sort d'une mise à jour, l'ancienne app est là
 d.set(60.0, forKey: "homeX"); d.set(60.0, forKey: "homeY")
 if ProcessInfo.processInfo.environment["ENCOCHE"] == "dedans" || ProcessInfo.processInfo.environment["DEDANS"] != nil { d.set(true, forKey: "inNotch") }
 Language.choice = .french
@@ -169,6 +173,19 @@ func run(_ c: [String]) -> Any {
         return r
     case "drop": tPressed = 0; tClicked = CACurrentMediaTime(); w.sendEvent(event(.leftMouseUp, w.convertPoint(fromScreen: tMouse), w)); return "ok"
     case "notch": return bot.notchState.merging(["taille": bot.tShrink, "oreille": bot.tEar, "bulles": !stack.isHidden, "niveau": w.level.rawValue, "alpha": bot.tBody]) { $1 }
+    case "plustard": bot.tLater(Double(c[1])!); return "ok"                       // c[1] secondes ont passé : des limites sont reparties à zéro
+    case "dixminutes": bot.tLookLimits(); return "ok"                             // dix minutes ont passé depuis qu'il a regardé les limites
+    case "tape": tTyped = CACurrentMediaTime() + Double(c[1])!; return "ok"      // tu tapes au clavier, encore c[1] secondes
+    case "devant": bot.isInFront = { _ in c[1] == "1" }; return "ok"             // tu as sous les yeux la session qui demande
+    case "barre":               // les points libres à droite, puis à gauche de l'encoche (-1 : on ne sait pas ; « cachée » : pas de barre), comme si tu changeais d'app
+        tFree = c[1] == "cachée" ? nil : .init(right: CGFloat(Double(c[1])!), left: c[2] == "-1" ? nil : CGFloat(Double(c[2])!))
+        bot.tLookBeside()
+        return tLooks
+    case "cote":                // le choix c[1] de la rangée « Côté de l'encoche », nil s'il n'y en a pas
+        guard let r = SettingsWindow.tOpen(1, delegate).tRows.first(where: { $0.title == "Côté de l'encoche" }), let s = r.control as? NSSegmentedControl else { return "absente" }
+        s.selectedSegment = Int(c[1])!
+        _ = s.sendAction(s.action, to: s.target)
+        return "ok"
     case "limits": ClaudeUsage.shared.pretend(c[1]); return ClaudeUsage.shared.limits.count      // celles-ci, sans demander à personne
     case "team": return bot.tTeam
     case "noir": return bot.tBlack
@@ -264,6 +281,7 @@ func run(_ c: [String]) -> Any {
                 return ["choix": (0..<s.segmentCount).map { s.label(forSegment: $0) ?? "" }, "pris": s.selectedSegment, "actif": s.isEnabled, "bulle": r.tNote]
             }
     case "voice": return bot.tVoice
+    case "dites": return String(decoding: d.data(forKey: "limitsTold") ?? Data(), as: UTF8.self)
     case "saved": return TestDefaults.shared.string(forKey: c[1]) ?? ""
     case "menulive":            // le vrai menu, laissé ouvert : ses lignes à l'ouverture, puis après c[1] secondes
         let menu = delegate.tMenu()
@@ -276,6 +294,7 @@ func run(_ c: [String]) -> Any {
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 80, y: 600), in: nil)
         return seen
+    case "maj": return ["raté": SelfUpdate.shared.trouble ?? "", "en_cours": SelfUpdate.shared.running, "lancé": launched] as [String: Any]
     case "opened": defer { opened = [] }; return opened      // ce que Bip aurait ouvert (terminal, page web)
     // MARK: ce que macOS lui dirait
     case "reduce": bot.tReduce(c[1] == "1"); return "ok"

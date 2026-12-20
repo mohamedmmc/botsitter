@@ -197,6 +197,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         note(bot.roams && !bot.inNotch ? txt.mapRoaming : bot.hasNotch ? txt.mapHintNotch : txt.mapHint, gap: 8)
 
         var rows: [SettingsRow] = []
+        if bot.hasNotch {
+            let side = SetupStyle.segmented(txt.notchSides, selected: Bot.NotchSide.allCases.firstIndex(of: bot.notchSide) ?? 0, width: 250) { [weak self] i in
+                self?.bot.notchSide = Bot.NotchSide.allCases[i]
+            }
+            side.setAccessibilityLabel(txt.notchSide)
+            rows.append(SettingsRow(width: width, title: txt.notchSide, note: txt.notchSideNote, control: side))
+        }
         if ContentWatch.supported {
             let blind = bot.dodgeEnabled && !ContentWatch.allowed
             rows.append(toggle(txt.dodge, blind ? txt.dodgeBlind : nil, on: bot.dodgeEnabled) { [weak self] on in
@@ -225,6 +232,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         place(SettingsGroup(width: width, rows: [
             toggle(txt.talks(bot.hero.name), txt.talksNote, on: bot.bubblesEnabled) { [weak self] on in self?.app.setTalks(on) },
         ]), gap: 14)
+        if bot.hasNotch {
+            place(SettingsGroup(width: width, rows: [
+                toggle(txt.limitAlert, txt.limitAlertNote, on: bot.limitAlerts) { [weak self] on in self?.bot.limitAlerts = on },
+            ]), gap: 14)
+        }
     }
 
     private func buildClaude() {
@@ -319,7 +331,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             right = p.frame.minX - 4
         }
         if let v = Updates.shared.available {
-            pill(SetupPill(txt.newBip(v), kind: .primary, small: true) { [app] in app.openNewBip() }, txt.newBipHint(Updates.current))
+            let line = app.updateLine(v), p = SetupPill(line.title, kind: .primary, small: true) { [weak self] in
+                self?.app.update()
+                self?.build(animated: false)
+            }
+            p.isEnabled = line.on
+            pill(p, line.hint)
         }
         pill(SetupPill(txt.reportBug, kind: .plain, small: true) { [app] in app.reportBug() }, txt.reportBugHint)
         let version = SetupStyle.label(Variant.tagged ? Variant.label : "\(Variant.name) \(Updates.current)", font: .systemFont(ofSize: 11.5),

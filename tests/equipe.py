@@ -38,6 +38,28 @@ def film(seconds=1):
     until(lambda: bip('noir')[1], 5, .005); end = time.time() + seconds; r = []
     while time.time() < end: r.append(bip('noir')); time.sleep(.01)
     return r
+def yes(i, p): bip('hover', sid(i)); bip.ready(sid(i)); bip('click', 'allow', sid(i)); p.stdout.read(); leave()
+N = lambda: bip('notch'); dots = lambda: N()['points']
+story('fermée'); bip.far(); n = N(); seen = [e.split(' · ')[2] for e in (knock(), N()['equipe'])[1]]; leave()
+check('un point par session, dans l’ordre de l’équipe', len(n['points']) == 4 and n['points'] == seen, [n['points'], seen]); check('à peine plus large', 44 < n['oreille_pt'] <= 58, n['oreille_pt'])
+hook(3, 'UserPromptSubmit', prompt='a'); check('il change avec elle', until(lambda: dots().count('work') == 3, 3), dots()); hook(3, 'Stop'); check('et de nouveau', until(lambda: dots().count('work') == 2, 3), dots())
+
+story('sans te couper'); bip('tape', 3); t0 = time.time(); p = ask(1); check('tu tapes : elle attend, son point au rouge', bool(until(lambda: 'wait' in dots(), 3)) and (time.sleep(1) or not T()['ouverte']) and N()['attend_une_pause'], N())
+check('à ta première pause, elle s’ouvre', bool(until(lambda: T()['ouverte'], 5)) and 4 < time.time() - t0 < 6, f'{time.time() - t0:.1f} s'); bip('tape', 2); time.sleep(1); check('ouverte, elle ne se referme pas quand tu tapes', T()['ouverte']); yes(1, p); check('répondu : fermée, plus de rouge', until(lambda: 'wait' not in dots(), 3), dots())
+hook(3, 'UserPromptSubmit', prompt='a'); hook(3, 'Stop'); check('une autre vient de finir : ses bulles sortent', bool(until(lambda: N()['bulles'], 3))); bip('tape', 60); t0 = time.time(); p = ask(1); check('mais pas la carte qui attend', bool(until(lambda: N()['attend_une_pause'] and not N()['bulles'], 1)) and not any(N()['bulles'] for _ in range(20)), N()['bulles'])
+check('sans pause : dix secondes, pas plus', bool(until(lambda: T()['ouverte'], 14)) and 9 < time.time() - t0 < 12, f'{time.time() - t0:.1f} s'); bip('tape', -1e6); yes(1, p)
+bip('devant', 1); p = ask(2); until(lambda: 'wait' in dots(), 3); time.sleep(2); check('la session est déjà sous tes yeux : elle reste fermée', not T()['ouverte'] and N()['attend_une_pause']); check('la souris l’ouvre tout de suite', bool(knock())); check('et elle se referme derrière elle', leave())
+bip('devant', 0); check('tu vas dans une autre app : elle s’ouvre', bool(until(lambda: T()['ouverte'], 2))); yes(2, p)
+
+story('le relais'); R = who() if knock() else {}; leave(); on = lambda: N()['debout']; check('au repos, c’est lui', until(lambda: on() == 'bip' and N()['alpha'] == 1, 3), on())
+bip('tape', 4); p = ask(2); check('une session demande : son personnage prend sa place', bool(until(lambda: on() == R['2'] != 'bip', 3)), [on(), R]); time.sleep(.6); n = N(); check('lui n’y est plus, l’encoche attend ta pause', n['alpha'] == 0 and n['ouverte'] == 'non' and n['oreille_pt'] > 30, n)
+check('puis elle s’ouvre sur ce personnage', bool(until(lambda: T()['ouverte'], 6)) and T()['choisi'] == sid(2) and T()['equipe'][sid(2)]['perso'] == R['2'], T()); yes(2, p); check('répondu : il revient', until(lambda: on() == 'bip' and N()['alpha'] == 1, 3), on())
+t0 = time.time(); p = ask(3); seen = until(lambda: on() == R['3'] and not T()['ouverte'], 2, .01); until(lambda: T()['ouverte'], 4, .01); check('sans taper : on a le temps de le voir, sans attendre', bool(seen) and .6 < time.time() - t0 < 2, f'{time.time() - t0:.2f} s'); yes(3, p); until(lambda: on() == 'bip', 3)
+p = ask(1); until(lambda: T()['ouverte'], 4); check('la sienne : personne d’autre', on() == 'bip'); yes(1, p)
+bip('tape', 8); p = ask(2); until(lambda: on() == R['2'], 3); hook(2, 'Stop'); check('répondu ailleurs : il revient, sans s’ouvrir', bool(until(lambda: on() == 'bip', 3)) and not T()['ouverte'], on()); p.kill(); bip('tape', -1e6)
+bip('barre', 10, 12); until(lambda: on() == 'personne', 3); p = ask(2); check('derrière l’encoche : personne n’en sort, elle s’ouvre quand même', bool(until(lambda: T()['ouverte'], 4)) and on() == 'personne', on()); check('ses points, eux, restent', len(dots()) == 4 and N()['oreille_pt'] < 20, N()['oreille_pt']); yes(2, p); bip('barre', 300, -1); until(lambda: on() == 'bip', 3)
+bip('reduce', 1); bip('tape', 3); p = ask(2); check('« Réduire les animations » : il est là d’un coup', bool(until(lambda: on() == R['2'], 2))); until(lambda: T()['ouverte'], 6); yes(2, p); bip('reduce', 0)
+
 story('une question'); p = ask(1); f = film(); down = f[-1][2]; seen = next((v for v in f if v[3] > 0), None)
 check('elle s’ouvre en douceur : le noir descend, puis sa carte paraît', any(v[2] < .6 * down for v in f) and bool(seen) and seen[2] > .85 * down, [round(x, 2) for x in (seen or [])[2:]] + [down])
 t = until(lambda: (lambda t: t if t['ouverte'] else None)(T()), 5); check('elle s’ouvre d’elle-même', bool(t)); c = bip.card(sid(1)); time.sleep(.5); t = T()

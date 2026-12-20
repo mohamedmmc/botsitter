@@ -77,20 +77,27 @@ Bip n'a pas d'icône dans le Dock : il se contrôle depuis son icône dans la ba
 
 Un Bip d'essai à part, fait du vrai code : son port, ses réglages en mémoire, son propre dossier personnel. Ton Bip, tes réglages et ton Claude Code ne sont pas touchés. Les clics passent par sa vraie fenêtre, et les réponses par le vrai script des hooks.
 
-- `mise-a-jour` : l'avis de nouvelle version, avec un faux GitHub.
-- `limites` : les limites d'usage, dans le menu et les réglages, avec un faux Claude Code.
+- `mise-a-jour` : l'avis de nouvelle version et « Mettre à jour Botsitter », avec un faux GitHub et une fausse app : la bonne version, puis tout ce qui doit être refusé sans rien changer (autre clé, fichier abîmé, version plus ancienne, réseau coupé…).
+- `limites` : les limites d'usage, dans le menu, les réglages et l'encoche (l'alerte à 90 %, puis à 100 %), avec un faux Claude Code.
 - `reglages` : le menu, qui doit rester étroit, et chaque choix de la fenêtre de réglages (ouverte hors de l'écran).
 - `sessions` : menu, trajets, cartes autorisées et refusées, écran verrouillé, balade.
 - `questions` : les questions de Claude sur la carte (un choix, plusieurs, tes propres mots, plusieurs questions). Avec `CLAVIER=1`, et toujours chez GitHub, elle vérifie aussi que le champ prend vraiment le clavier puis le rend : celui de ce Mac est pris une seconde.
 - `viens` : « Viens ici », la poursuite, le clic qui l'envoie dans un coin, le retour sans clic.
-- `encoche` : y aller et en revenir (menu, réglages, à la main, d'un clic), au lancement suivant. L'encoche est fausse, la même sur tous les Mac.
-- `equipe` : l'encoche ouverte (un personnage par session, le détail de celle qu'on survole, les questions répondues là, lui qu'on en sort).
+- `encoche` : y aller et en revenir (menu, réglages, à la main, d'un clic), au lancement suivant, de quel côté selon la place dans la barre des menus. L'encoche est fausse, la même sur tous les Mac ; l'île des MacBook Pro de fin 2026 aussi.
+- `equipe` : l'encoche fermée (les points, l'ouverture qui attend une pause, le relais) et ouverte (un personnage par session, le détail de celle qu'on survole, les questions répondues là, lui qu'on en sort).
 - `cachette` : bulles en arc autour de lui, visible ou caché, cartes à côté de lui, coups d'œil, vidéo en plein écran.
 - `personnages` : le choix dans les réglages, et pour chacun sa taille, ses coins, ses cachettes, ses bulles et ses phrases.
 
 `tests/preparer.py` détourne ce qui toucherait au Mac (souris, réglages, fenêtres ouvertes). Si le code qu'il cherche a changé, il s'arrête et dit lequel.
 
 À chaque pull request, GitHub (`.github/workflows/release.yml`) fabrique l'image disque, l'installe puis la met à jour sur des Mac neufs (macOS 15 et 26, `tests/installation.sh`), et y lance toutes ces séries. À chaque fusion dans `main`, il refait l'image, la réinstalle de la même façon sur macOS 26, puis publie la [release](https://github.com/mohamedmmc/botsitter/releases) `2.N`, une de plus à chaque fusion (2.0 est la première version de ce dépôt).
+
+```bash
+./signer.sh         # après chaque fusion : signe la version publiée, pour « Mettre à jour Botsitter »
+./signer.sh --cle   # une fois : crée la clé dans le trousseau, et donne sa moitié publique
+```
+
+`signer.sh` attend que GitHub ait publié l'image, la télécharge, vérifie que c'est bien `main` et la bonne version, puis ajoute à la release une fiche signée (`Botsitter.update.json` : version, taille, empreinte SHA-256, signature Ed25519, par `signer.swift`). L'app la vérifie avec la clé publique écrite dans `Sources/SelfUpdate.swift`, sans bibliothèque à ajouter (CryptoKit). La clé privée reste dans le trousseau du Mac qui publie : ni dans le dépôt, ni chez GitHub. Une version pas signée n'est jamais installée toute seule. La clé perdue, il faut en créer une autre : les versions déjà installées refusent alors la suite, et chacun retélécharge une fois l'image à la main.
 
 ## Les images du README
 

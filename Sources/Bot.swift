@@ -409,6 +409,36 @@ final class Bot: NSObject {
     private(set) var livesInNotch = UserDefaults.standard.bool(forKey: "inNotch") {
         didSet { if livesInNotch != oldValue { UserDefaults.standard.set(livesInNotch, forKey: "inNotch") } }
     }
+    /// Which side of the notch he stands at: your choice, or wherever he covers nothing of the menu bar (see `MenuBarRoom`).
+    enum NotchSide: String, CaseIterable { case auto, left, right }
+    var notchSide = NotchSide(rawValue: UserDefaults.standard.string(forKey: "notchSide") ?? "") ?? .auto {
+        didSet {
+            guard notchSide != oldValue else { return }
+            UserDefaults.standard.set(notchSide.rawValue, forKey: "notchSide")
+            freeSide = nil
+            lookBeside(after: 0)
+        }
+    }
+    /// Who stands beside the notch, and at which side: him; another of the team, whose session asks for you; or nobody (menus
+    /// at both sides: he waits behind it).
+    private struct Stand: Equatable {
+        enum Who: Equatable { case him, guest(Hero), nobody }
+        var side: CGFloat, who = Who.him
+        var guest: Hero? { if case .guest(let h) = who { return h } else { return nil } }
+    }
+    private let guest = TeamGuest()
+    private var guestSince = 0.0
+    private var stand = Stand(side: UserDefaults.standard.string(forKey: "notchSide") == "left" ? -1 : 1)
+    /// One goes behind the notch, then the next one comes out: never two, and never across it.
+    private var swap: (to: Stand, start: Double, leaving: Bool)?
+    /// Where the menu bar leaves room for him, as last seen; and when he looks at it again.
+    private var freeSide: Stand?
+    private var lookBesideAt = Double.infinity
+    private var freeSeen: MenuBarRoom.Free?
+    /// The questions that wait for a pause of yours before the notch opens by itself, since when; and whether you have them
+    /// all before your eyes already, in their own apps (looked at every 0.25 s).
+    private var asked: (ids: [String], since: Double, seenAt: Double, seen: Bool)?
+    var isInFront: ((String) -> Bool)?
     /// By teleport (see `Teleport`): into the notch, or out of it to the corner nearest `near`.
     private struct Beam {
         enum Phase { case squash, leaving, arriving, there }
@@ -496,6 +526,7 @@ final class Bot: NSObject {
         stack.autoresizingMask = [.width, .height]
         speech.isHidden = true
         container.addSubview(view)
+        container.addSubview(guest)
         container.addSubview(speech)
         container.addSubview(stack)
         window.contentView = container
@@ -536,7 +567,10 @@ final class Bot: NSObject {
         }
         home = pos
         notch = NotchSpot.find()
+        notch?.side = stand.side
         inNotch = livesInNotch && notch != nil
+        lookBeside(after: 0.5)
+        ClaudeUsage.shared.onRead = { [weak self] in self?.hearLimits() }
         mouse = NSEvent.mouseLocation
         lastMouseMove = now
         lastTick = now
@@ -563,7 +597,10 @@ final class Bot: NSObject {
             self?.say(txt.swipeThanks, 3.5)
         }
         swipe.start()
-        content.onChange = { [weak self] why in self?.requestCheck(why, after: 0.2) }
+        content.onChange = { [weak self] why in
+            self?.requestCheck(why, after: 0.2)
+            self?.lookBeside(after: 0.6)                // its menus are there by then
+        }
         content.onScroll = { [weak self] in self?.requestCheck(Self.scroll, after: 0.2) }
         content.area = { [weak self] in self?.lookArea() }
         updateScrollWatch()
@@ -876,6 +913,7 @@ final class Bot: NSObject {
         let tag = test ? "(test) " : "", now = CACurrentMediaTime()
         fixedSpace?.leaveDesktops(window)
         requestCheck("bureau", after: 0.3)      // the look also waits for his run to end
+        lookBeside(after: 0.8)
         if isDragging { spaceReaction = tag + "aucune : Bip est tenu à la souris"; return }
         // Hidden past an edge (or faded in his corner): out of sight he stays, no run, no slide out of it.
         if hiding { spaceReaction = tag + "aucune : caché, il le reste pendant le changement de bureau"; return }
@@ -1209,7 +1247,7 @@ final class Bot: NSObject {
         guard beam == nil, leapIn == nil, !isDragging, into != inNotch, !into || notch != nil else { return }
         let now = CACurrentMediaTime()
         closeTeam()
-        let unseenThere = hiding            // past his edge or faded: nothing of him to take away
+        let unseenThere = hiding || (inNotch && stand.who != .him)      // past his edge, faded or behind the notch: nothing of him to take away
         chase = nil
         growing = nil
         shrink = 1
@@ -1319,9 +1357,12 @@ final class Bot: NSObject {
         inNotch = true
         livesInNotch = true
         shrink = 1
+        standAlone()
         updateScrollWatch()
         relayout()
         updateLevel()
+        lookBeside(after: 0.5)
+        hearLimits()
     }
 
     /// Let go near it, or sent there: he hops in, getting smaller on the way. False where there is none.
@@ -1339,12 +1380,20 @@ final class Bot: NSObject {
         return true
     }
 
+    /// Himself in his place, at once: he arrives there, or leaves.
+    private func standAlone() {
+        stand.who = .him
+        swap = nil
+        guest.leave()
+    }
+
     /// Out of it on his own feet (called, or in your hand): where he is, and back to his size (`running`: by himself).
     private func stepOut(_ now: Double, running: Bool = true) {
         guard inNotch else { return }
         closeTeam()
         let small = unit / size, at = pos
         inNotch = false
+        standAlone()
         relayout()
         pos = at
         shrink = small
@@ -1363,9 +1412,153 @@ final class Bot: NSObject {
 
     private func openEar() {
         guard let n = notch else { return }
-        ear.open(n, n.ear(build).width, animated: !reduceMotion && begun)
+        let w = earRect.width
+        guard w > 0 else { ear.close(animated: !reduceMotion && begun); return }
+        ear.open(n, w, animated: !reduceMotion && begun)
         ear.window.alphaValue = winAlpha
         updateLevel()
+    }
+    /// The black beside the notch, around whoever stands there.
+    private var earRect: NSRect { notch?.ear(standing, marks: ear.marks.width) ?? .zero }
+    /// Whoever stands there, for how much room he takes.
+    private var standing: Build? { stand.who == .nobody ? nil : stand.guest?.build ?? build }
+
+    /// The stand as it must be: the side that is free, and on it the one whose session asks, until it is answered.
+    private func wantedStand() -> Stand {
+        var want = notchSide == .auto ? freeSide ?? stand : Stand(side: notchSide == .left ? -1 : 1)
+        if want.guest != nil { want.who = .him }
+        guard let id = stack.waitingIDs.first else { return want }
+        want.side = stand.side                  // (the side waits for your answer)
+        if stand.who == .nobody { want.who = .nobody } else if style == .threeD, let h = cast.roles[id], h != wantedHero { want.who = .guest(h) } else { want.who = .him }
+        return want
+    }
+
+    /// He takes his place at `out` (0: behind the notch), or the one who stands there for him.
+    private func standAt(_ out: CGFloat) {
+        guard let n = notch else { return }
+        pos = n.feet(standing ?? build, out: stand.who == .nobody ? 0 : out)
+    }
+
+    // The limits of your plan, told before they stop Claude (see `LimitNews`): under the notch, then a ring in his ear.
+    var limitAlerts = UserDefaults.standard.object(forKey: "limitAlerts") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(limitAlerts, forKey: "limitAlerts")
+            limitsAt = 0
+            if limitAlerts { hearLimits() } else { toTell = [] }
+        }
+    }
+    private let tongue = NotchTongue()
+    private var limitNews = LimitNews.saved { didSet { if limitNews != oldValue { limitNews.save() } } }
+    private var toTell: [ClaudeUsage.Limit] = [], telling: ClaudeUsage.Limit?, tongueUntil = 0.0, limitsAt = 0.0, forgetAt = 0.0
+
+    private func hearLimits() {
+        guard inNotch, limitAlerts else { return }
+        toTell += limitNews.hear(ClaudeUsage.shared.fresh)
+    }
+
+    /// Each tick: Claude Code is asked every 10 min at most, and only while a session works (a quarter of a second of
+    /// processor, no tokens). What there is to tell waits until you can see it.
+    private func updateLimits(_ now: Double) {
+        guard inNotch, limitAlerts, let n = notch else {
+            tongue.close(animated: false)
+            telling = nil
+            tongueUntil = min(tongueUntil, now)
+            return
+        }
+        if now >= limitsAt, stack.order.contains(where: { stack.model($0)?.state == .working }) {
+            limitsAt = now + 600
+            ClaudeUsage.shared.refresh {}
+        }
+        if now >= forgetAt {                    // started over: no ring any more, Claude at work or not
+            forgetAt = now + 5
+            limitNews.forget()
+        }
+        let busy = opened != nil || beam != nil || leapIn != nil || isDragging || unseen || filmAway || menuUp
+        if tongue.isOpen {
+            guard busy || now > tongueUntil else { return }
+            tongue.close(animated: !reduceMotion)
+            if let l = telling, tongueUntil - now > NotchTongue.stay - 2.5 { toTell.insert(l, at: 0) }      // (no time to read it: again, later)
+            telling = nil
+            tongueUntil = min(tongueUntil, now)
+        } else if !busy, stack.isHidden, now > tongueUntil + 0.5, !toTell.isEmpty {
+            let l = toTell.removeFirst()
+            telling = l
+            tongueUntil = now + NotchTongue.stay
+            tongue.say(l, under: n, animated: !reduceMotion)
+            fixedSpace?.insert(tongue.window)
+        }
+    }
+
+    /// A dot for each session, in the order of the team: with one session alone, he says it himself, unless he is behind
+    /// the notch.
+    private func updateMarks() {
+        let scenes = cast.order.compactMap { stack.model($0).map { TeamArt.Scene($0.state) } }
+        let m = EarMarks(dots: scenes.count > (stand.who == .him ? 1 : 0) ? scenes : [], ring: limitAlerts ? limitNews.fullest : nil)
+        guard m != ear.marks else { return }
+        let wide = m.width != ear.marks.width
+        ear.show(m, animated: !reduceMotion)
+        if wide { openEar() }
+    }
+
+    /// The menus or the icons beside the notch may be others: a look at them, a moment later.
+    private func lookBeside(after delay: Double) {
+        guard notchSide == .auto else { return }
+        lookBesideAt = CACurrentMediaTime() + delay
+    }
+
+    /// Each tick, in the notch: at the side where he covers nothing, or behind it if there is none; and when a session asks
+    /// for you, its own character takes his place. Nothing moves while it is open, nor from side to side under your pointer.
+    private func updateStand(_ now: Double) {
+        guard inNotch, let n = notch, beam == nil, leapIn == nil, !isDragging, !unseen else { return }
+        if opened == nil { cast.update(stack.order, lead: wantedHero, held: false) }
+        updateMarks()
+        if now >= lookBesideAt, swap == nil, opened == nil, let s = NSScreen.screens.first(where: { $0.frame.intersects(n.notch) }) {
+            lookBesideAt = .infinity
+            let need = n.ear(build, marks: max(ear.marks.width, EarMarks(dots: [.work]).width)).width         // (with its dots, there or not)
+            MenuBarRoom.look(s, n.notch, need: need) { [weak self] free in
+                guard let self, self.notchSide == .auto, let free else { return }       // (no menu bar: nothing to cover)
+                self.freeSeen = free
+                // At the right if it is free. Otherwise at the left, unless there are menus there too.
+                self.freeSide = free.right >= need ? Stand(side: 1) : free.left.map { $0 >= need } ?? true ? Stand(side: -1) : Stand(side: self.stand.side, who: .nobody)
+            }
+        }
+        if swap == nil {
+            let want = wantedStand(), relay = want.side == stand.side && want.who != .nobody && stand.who != .nobody
+            guard want != stand, opened == nil, !menuUp, !mouseIsDown,
+                  relay || !spriteRect.union(n.notch).insetBy(dx: -30, dy: -20).contains(mouse) else { return }
+            swap = (want, now, true)
+            if want.side != stand.side { ear.close(animated: !reduceMotion) }
+        }
+        guard let s = swap else { return }
+        if s.leaving {
+            let k = reduceMotion || stand.who == .nobody ? 1 : CGFloat(min(1, (now - s.start) / 0.2))
+            standAt(1 - k * k)
+            guard k >= 1 else { return }
+            comeOutOfNotch(s.to, now)
+        } else {
+            let k = reduceMotion || stand.who == .nobody ? 1 : CGFloat(min(1, (now - s.start) / 0.32)), b = k - 1
+            standAt(1 + 2.1 * b * b * b + 1.1 * b * b)          // a little too far, then back
+            if k >= 1 { swap = nil }
+        }
+    }
+
+    /// The place is free: `to` comes out from behind the notch.
+    private func comeOutOfNotch(_ to: Stand, _ now: Double) {
+        stand = to
+        notch?.side = to.side
+        swap = (to, now, false)
+        standAt(0)
+        openEar()
+        if let h = to.guest, let n = notch {
+            guestSince = now
+            guest.raise(h, unit: n.unit(h.build), feet: CGPoint(x: (container.bounds.width / 2).rounded(), y: areaY + feetPad), moving: !reduceMotion)
+            forgetTeam()
+        } else { guest.leave() }
+    }
+
+    /// Their pictures (2 MB each) stay a minute, for next time.
+    private func forgetTeam() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in if let self, self.opened == nil, self.stand.guest == nil { TeamArt.forget() } }
     }
 
     /// A click while he is at your heels, at the top of the screen, around its middle: he goes into the notch.
@@ -1379,6 +1572,8 @@ final class Bot: NSObject {
     private func followNotch() {
         closeTeam(animated: false)
         notch = NotchSpot.find()
+        notch?.side = stand.side
+        freeSide = nil
         if notch == nil {                       // gone while he was on his way there
             beam?.stage?.orderOut(nil)
             beam = nil
@@ -1404,7 +1599,9 @@ final class Bot: NSObject {
     private func updateTeam(_ now: Double, _ m: CGPoint, pressed: Bool, fast: Bool) {
         team.tidy(held: mouseIsDown || isDragging)
         guard inNotch, let n = notch, beam == nil, leapIn == nil, !isDragging, !unseen, !filmAway else { closeTeam(); return }
-        let asks = stack.waitingIDs, inside = opened != nil && team.frame.insetBy(dx: -3, dy: -3).contains(m)
+        let asks = stack.waitingIDs
+        if asks.isEmpty { asked = nil }
+        let inside = opened != nil && team.frame.insetBy(dx: -3, dy: -3).contains(m)
         if opened == nil {
             let at = spriteRect.union(n.notch).insetBy(dx: -2, dy: -2).contains(m)
             if !at { shut = false }
@@ -1412,7 +1609,7 @@ final class Bot: NSObject {
             if let k = knocking, now - k > 0.15 {
                 opened = Opened(all: true, since: now, inside: now)
                 ClaudeUsage.shared.refresh {}
-            } else if !asks.isEmpty, !menuUp {
+            } else if !asks.isEmpty, !menuUp, mayDrop(asks, now), swap == nil, stand == wantedStand(), stand.guest == nil || now - guestSince > 0.6 {      // (time to see who comes)
                 opened = Opened(all: false, since: now, inside: now, slow: 1.6)
             } else { return }
             knocking = nil
@@ -1422,7 +1619,7 @@ final class Bot: NSObject {
         guard var o = opened else { return }
         if inside || menuUp || stack.typing { o.inside = now }
         if now - o.inside > 0.35 {
-            guard !asks.isEmpty else { closeTeam(); return }
+            guard !asks.isEmpty, !o.all || mayDrop(asks, now) else { closeTeam(); return }
             o.all = false
         }
         // The one who asks, alone: the pointer on him, or beside his card, brings the others.
@@ -1440,6 +1637,20 @@ final class Bot: NSObject {
             if let a = o.aim, now - a.since > 0.1 { o.chosen = c; o.aim = nil }
         } else { o.aim = nil }
         opened = o
+    }
+
+    /// Not in the middle of your sentence: it waits for a pause in your typing, 10 s at most. Nor over the very session that
+    /// asks, its question before your eyes: until you go to another app, 30 s at most. Meanwhile his hand is up and its dot
+    /// red, and your pointer opens it at once.
+    private func mayDrop(_ asks: [String], _ now: Double) -> Bool {
+        var a = asked ?? ([], now, -1, false)
+        if asks.contains(where: { !a.ids.contains($0) }) {
+            a = (asks, now, -1, false)
+            cachedIdle.at = -1                  // the keyboard is read again: you may have just begun to type
+        }
+        if now - a.seenAt > 0.25 { (a.seenAt, a.seen) = (now, asks.allSatisfy { isInFront?($0) ?? false }) }
+        asked = a
+        return !(now - a.since < 10 && keyIdle(now) < 1.5 || now - a.since < 30 && a.seen)
     }
 
     /// Where its card goes, in his window. (Before the card is laid out: its own height changes nothing to it.)
@@ -1460,7 +1671,7 @@ final class Bot: NSObject {
             let name: String
             switch l.kind {
             case .session: name = txt.limitSessionShort
-            case .week: name = txt.limitWeek
+            case .week: name = txt.limitWeekRing
             case .model(let m): name = m
             }
             return .init(name: name, value: "\(l.percent)", share: Double(l.percent) / 100, percent: l.percent)
@@ -1479,9 +1690,9 @@ final class Bot: NSObject {
         let p = teamPlan(o, n, card: stack.soloSize.height), pixel = style == .pixel
         let members = cast.order.isEmpty ? [TeamMember(alone: wantedHero, pixel: pixel)]
             : cast.order.compactMap { id in stack.model(id).map { TeamMember($0, cast.roles[id] ?? wantedHero, pixel: pixel) } }
-        let me = members.first { $0.hero == wantedHero && p.cells[$0.id] != nil }
-        team.show(n, ear: n.ear(build).width, p, members, chosen: o.chosen, extra: stack.extra, o.all ? figures(o.chosen) : [],
-                  lead: me.map { ($0.id, n.feet(build), n.unit(build) / TeamArt.unit) }, slow: o.slow, animated: !reduceMotion)
+        let first = members.first { $0.hero == (stand.guest ?? wantedHero) && p.cells[$0.id] != nil }, b = standing ?? build
+        team.show(n, ear: earRect.width, p, members, chosen: o.chosen, extra: stack.extra, o.all ? figures(o.chosen) : [],
+                  lead: first.map { ($0.id, n.feet(b, out: stand.who == .nobody ? 0 : 1), n.unit(b) / TeamArt.unit) }, slow: o.slow, animated: !reduceMotion)
         if let s = fixedSpace, !menuUp, !s.contains(team.window) { s.insert(team.window) }
         let on = team.frame.contains(mouse) && o.all ? team.cell(at: mouse) : nil
         for (id, c) in team.cells {
@@ -1502,11 +1713,12 @@ final class Bot: NSObject {
         stack.isHidden = true
         bubblesUntil = 0
         bubbleHovered = false
-        team.close(animated: animated && !reduceMotion)
+        // The one who had taken his place went in with the others: he comes back himself.
+        if stand.guest != nil { comeOutOfNotch(Stand(side: stand.side), CACurrentMediaTime()) }
+        team.close(ear: earRect.width, animated: animated && !reduceMotion)
         lastMoving = CACurrentMediaTime()
         lastSig = nil
-        // Their pictures (2 MB each) stay a minute, for next time.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in if self?.opened == nil { TeamArt.forget() } }
+        forgetTeam()
     }
 
     /// A click on one of them opens his session; on him alone, he waves.
@@ -1538,7 +1750,9 @@ final class Bot: NSObject {
     /// For `GET /state`.
     var notchState: [String: Any] {
         ["encoche": notch.map { "\(Int($0.notch.width)) × \(Int($0.notch.height)) pt" } ?? "aucune sur ces écrans", "dedans": inNotch, "chez_lui": livesInNotch,
-         "oreille_pt": ear.isOpen ? Int(spriteRect.width) : 0, "pas_de_grille_pt": Double(unit), "en_route": beam != nil ? "téléportation" : leapIn != nil ? "d'un bond" : "non",
+         "oreille_pt": ear.isOpen ? Int(spriteRect.width) : 0, "cote": stand.side > 0 ? "droite" : "gauche", "cote_choisi": notchSide.rawValue,
+         "debout": !inNotch ? "" : stand.who == .nobody ? "personne" : stand.guest?.rawValue ?? wantedHero.rawValue, "derriere": inNotch && stand.who == .nobody, "change": swap != nil || lookBesideAt < .infinity, "place_libre_pt": freeSeen.map { ["droite": Double($0.right), "gauche": $0.left.map(Double.init) ?? -1] } ?? [:],
+         "languette": tongue.saying, "anneau": ear.isOpen ? ear.marks.ring ?? 0 : 0, "points": ear.isOpen ? ear.marks.dots.map(\.rawValue) : [], "attend_une_pause": opened == nil && asked != nil, "ecran": NotchSpot.described ?? "", "pas_de_grille_pt": Double(unit), "en_route": beam != nil ? "téléportation" : leapIn != nil ? "d'un bond" : "non",
          "ouverte": opened.map { $0.all ? "toute l'équipe" : "sur celle qui t'attend" } ?? "non", "detail": opened?.chosen ?? "",
          "equipe": opened == nil ? [] : cast.order.map { "\($0) · \(cast.roles[$0]?.rawValue ?? "") · \(team.cells[$0]?.member?.scene.rawValue ?? "")" }]
     }
@@ -1966,7 +2180,7 @@ final class Bot: NSObject {
     private var perch: Perch {
         let s = winSize, below = roomBelow, foot = areaY + feetPad, head = build.head * unit
         if inNotch, let n = notch {             // under the ear, as around one who hangs from the top edge
-            let ear = n.ear(build), o = CGPoint(x: (pos.x - s.width / 2).rounded(), y: (pos.y - foot).rounded())
+            let ear = earRect.isEmpty ? n.notch : earRect, o = CGPoint(x: (pos.x - s.width / 2).rounded(), y: (pos.y - foot).rounded())
             let vf = screen(for: pos).visible
             return Perch(dir: CGPoint(x: 0, y: 1), body: ear.offsetBy(dx: -o.x, dy: -o.y), round: 9,
                          area: vf.offsetBy(dx: -o.x, dy: -o.y).insetBy(dx: 2, dy: 2), side: bubbleSide, downward: true, clear: nil)
@@ -2319,7 +2533,7 @@ final class Bot: NSObject {
     private var columnShrinkSince: Double?
     private var feetPad: CGFloat { ((style == .threeD ? 2.4 : 1.2) * unit).rounded() }
     private var spriteRect: NSRect {
-        if inNotch, let n = notch { return n.ear(build) }
+        if inNotch, notch != nil { return earRect }
         return NSRect(x: pos.x - build.half * unit, y: pos.y + jumpH, width: 2 * build.half * unit, height: (9 + build.up) * unit)
     }
 
@@ -2338,7 +2552,7 @@ final class Bot: NSObject {
             pos = hidePoint(h, peek: peekOut)       // how far he shows depends on his size
         } else if inNotch, let n = notch {
             slide = nil
-            pos = n.feet(build)
+            pos = n.feet(standing ?? build, out: stand.who == .nobody ? 0 : 1)
             openEar()
         } else if hide == nil {
             pos = clamp(pos, screen(for: anchor).visible)
@@ -2448,7 +2662,8 @@ final class Bot: NSObject {
                 stack.isHidden = wait
                 return
             }
-            if bubbleHovered || stack.telling { bubblesUntil = now + 0.4 }
+            if asked != nil || tongue.isOpen { bubblesUntil = 0 }       // (a card waits for a pause of yours: not under your nose)
+            else if bubbleHovered || stack.telling { bubblesUntil = now + 0.4 }
             stack.isHidden = now >= bubblesUntil
             return
         }
@@ -2489,6 +2704,8 @@ final class Bot: NSObject {
         // is faded in his corner. (The pointer calls him out of there another way: see `isCalled`.) On one of his
         // bubbles, gathered close around him, the pointer is there for the bubble.
         if updateNotch(now) { updateLevel() }
+        updateStand(now)
+        updateLimits(now)
         let pressing = NSEvent.pressedMouseButtons & 1 != 0
         updateTeam(now, m, pressed: pressing, fast: moved > 500 * max(0.008, tickGap))
         let over = opened == nil && !hiding && !filmAway && !bubbleHovered && beam == nil && leapIn == nil && spriteRect.insetBy(dx: -2, dy: -2).contains(m)
@@ -2509,7 +2726,7 @@ final class Bot: NSObject {
         let reach = bip3D?.reach(bubbleSide)
         let gap = max(build.half * unit + 12, (reach ?? 0) + 4)
         stack.inwardMax = inNotch ? 0 : reach.map { gap - $0 - 2 } ?? .infinity
-        let beside = inNotch ? bubbleSide * -(spriteRect.width / 2) : bubbleSide * gap      // (a card: its right edge under the ear's)
+        let beside = inNotch ? (stand.side > 0 ? spriteRect.maxX : spriteRect.minX) - pos.x : bubbleSide * gap      // (a card: its edge under the ear's)
         stack.anchor = NSPoint(x: (container.bounds.width / 2 + beside).rounded(), y: columnY(vfa, below))
         // From where the column starts to the edge of the visible area: what it may take on screen.
         let columnStart = window.frame.minY + stack.anchor.y
@@ -2544,8 +2761,9 @@ final class Bot: NSObject {
         // Faded in his corner: only Bip himself, his session bubbles stay readable.
         let bodyFade: CGFloat = faded ? (peekOut ? 0.7 : 0.28) : 1
         bodyAlpha = abs(bodyFade - bodyAlpha) < 0.004 ? bodyFade : bodyAlpha + (bodyFade - bodyAlpha) * min(1, dt * 8)
-        let shown = gone(now) || opened != nil ? 0 : bodyAlpha          // (one of the team, meanwhile)
+        let shown = gone(now) || opened != nil || (inNotch && stand.who != .him) ? 0 : bodyAlpha         // (one of the team, meanwhile)
         if view.alphaValue != shown { view.alphaValue = shown }
+        if stand.guest != nil, guest.isHidden != (opened != nil) { guest.isHidden = opened != nil }
 
         let called = isCalled(m, now, pressed: pressed, dragging: foreignDrag)
         hoverStart = ((over || called) && !isDragging && !foreignDrag) ? (hoverStart ?? now) : nil
@@ -2595,7 +2813,7 @@ final class Bot: NSObject {
         bip3D?.ceiling = hanging || inNotch ? .infinity : min(speechBottom, stack.arcBottom ?? .infinity) - areaY - 2
         // Tucked in behind the edge, only a sliver of him shows: one look at his pose a second is plenty there.
         let tucked = hiding && !faded && !peekOut && slide == nil && now - lastMoving > 0.3
-        if !unseen, opened == nil, !tucked || now - last3D >= 1 { update3D(now) }
+        if !unseen, opened == nil, !inNotch || stand.who == .him, !tucked || now - last3D >= 1 { update3D(now) }
 
         // The 3D view draws itself: the 2D layers only change for the pixel sprite, particles and speech.
         // (Touching them every tick made the window server recompose the window 60 times a second.)
@@ -2635,7 +2853,7 @@ final class Bot: NSObject {
         // (60 ticks a second from 160 points away, so the fade starts on time). A text selection, a window
         // dragged at the other end of the screen leave his loop as it was.
         let moving = act == .walk || act == .dragged || act == .dance || act == .wave || act == .stretch || act == .oops
-            || slide != nil || jumpH > 0 || (opened.map { now - $0.since < 0.3 * $0.slow } ?? false) || beam != nil || leapIn != nil || growing != nil || isDragging || mouseIsDown || (pressed && pointerNear)
+            || slide != nil || jumpH > 0 || (opened.map { now - $0.since < 0.3 * $0.slow } ?? false) || beam != nil || leapIn != nil || growing != nil || swap != nil || isDragging || mouseIsDown || (pressed && pointerNear)
             || abs(winAlpha - fade) > 0.01 || bodyAlpha != bodyFade
             || deskRun != nil || lookUp != lookUpTarget || feeling == .party || feeling == .dizzy || dizzyFromDrag || stack.gliding
         if moving { lastMoving = now }
@@ -4218,7 +4436,7 @@ final class Bot: NSObject {
         guard let menu = menuProvider?() else { return }
         // His space is above every window, menus included: step out of it while his menu is open.
         let fixed = fixedSpace?.contains(window) == true
-        if fixed { for w in [window, ear.window, team.window] { fixedSpace?.remove(w) } }
+        if fixed { for w in [window, ear.window, team.window, tongue.window] { fixedSpace?.remove(w) } }
         stack.stopTyping()
         menuUp = true
         defer { menuUp = false }

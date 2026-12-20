@@ -39,10 +39,29 @@ hook(1, 'UserPromptSubmit', prompt='a'); until(lambda: bip.row(sid(1)), 5); chec
 hook(1, 'SessionEnd', reason='other'); bip('full', 'x'); bip('video', 1); check('une vidéo en plein écran : il s’efface', bool(until(lambda: info()['alpha'] == 0, 4))); bip('video', 0); bip('full', 0); check('puis revient', bool(until(lambda: info()['alpha'] > .95, 4)) and inside())
 bip('reduce', 1); bip('tile', 1); bip('track', .4); check('« Réduire les animations » : il change de place d’un coup', not N()['dedans'] and N()['en_route'] == 'non'); bip('tile', 1); bip('track', .4); check('et revient de même', inside()); bip('reduce', 0)
 
+story('sans couvrir les menus'); side = lambda: (N()['cote'], N()['derriere']); row = lambda i: bip('cote', i)
+def left(): n, i = N(), info(); return n['dedans'] and not n['derriere'] and i['corps'][2] <= MID - 92 and i['corps'][1] >= TOP - 32 and i['corps'][3] <= TOP
+def barre(*room): bip.far(); bip('barre', *room); return until(lambda: N()['en_route'] == 'non' and not N()['change'], 3)
+check('rien à couvrir : à droite', inside() and side() == ('droite', False), side()); bip('barre', 10, 200); T = bip('follow', 1)
+check('des icônes à droite : il passe à gauche', left() and N()['oreille'] <= MID + 2, [info()['corps'], N()['oreille']])
+xs = [f['x'] for f in T]; check('par-derrière l’encoche, jamais devant l’écran au milieu d’elle : il avance toujours du même côté ou attend', all(b <= a + 4 for a, b in zip(xs, xs[1:])), [round(x) for x in xs[::6]])
+barre(10, 12); n = N(); check('des menus aussi à gauche : il se glisse derrière', n['derriere'] and n['alpha'] == 0 and not n['oreille'], n['derriere']); check('toujours chez lui', n['dedans'] and n['chez_lui'])
+bip('mouse', MID, TOP - 10); check('la souris sur l’encoche l’ouvre quand même', bool(until(lambda: N()['ouverte'] != 'non', 2))); bip.far(); until(lambda: N()['ouverte'] == 'non', 3)
+bip('tile', 1); bip('voyage', 1.4); check('son coin, de derrière l’encoche', not N()['dedans'] and N()['alpha'] == 1 and info()['coin']); bip('tile', 1); bip('voyage', 1.4); check('et il y retourne : derrière, les menus y sont toujours', until(lambda: N()['derriere'], 3), side())
+barre('cachée'); check('plein écran, pas de barre : il ne bouge pas', N()['derriere']); barre(10, -1); check('la gauche inconnue (sans l’autorisation) : à gauche, plutôt que sur des icônes', left(), side())
+barre(300, -1); check('la droite de nouveau libre : il y revient', inside() and side() == ('droite', False), info()['corps'])
+bip('mouse', MID + 110, TOP - 45); bip('barre', 10, 200); time.sleep(.8); check('sous ta souris, il ne change pas de côté', side()[0] == 'droite'); bip.far(); check('il le fait une fois la souris partie', until(left, 3), side())
+row(2); check('réglages, à droite : il y va, menus ou pas', until(inside, 3), side()); row(1); check('à gauche', until(left, 3), side()); a = bip('barre', 300, 300); time.sleep(.6); check('choisi à la main : il ne regarde plus la barre', bip('barre', 300, 300) == a and left()); row(0); check('automatique : de nouveau à droite', until(inside, 3), side())
+
 story('se balader'); bip('switch', "Se balade sur l'écran"); land(); check('cochée de là-haut : il en sort', not N()['dedans'] and N()['taille'] == 1); bip('switch', "Se balade sur l'écran"); bip('track', .6)
 check('hors de l’encoche, sa fenêtre reprend sa hauteur', N()['niveau'] < 24, N()['niveau']); bip.close()
 
 story('au lancement suivant'); bip = Bip(ENCOCHE='dedans'); bip.settled(); check('il est déjà dans l’encoche', inside() and N()['oreille'], info()['corps']); bip.close()
 bip = Bip(DEDANS='1'); bip.settled(); n = N(); check('sans écran à encoche : dans son coin, à sa taille', not n['dedans'] and n['taille'] == 1 and not n['oreille'] and info()['coin'], info()['coin'])
 check('pas de case « Encoche »', len(tiles()) == 2, tiles()); bip('corner', 'bas-droite'); bip('track', 1); bip('drag', *at(.3, .3), .5); bip('track', 1.2); check('on l’y déplace : l’encoche reste chez lui pour quand elle revient', N()['chez_lui'], info()['coin'])
+check('ni de réglage pour son côté', bip('cote', 0) == 'absente'); bip.close()
+
+story('sur l’île des MacBook Pro de fin 2026'); bip = Bip(ENCOCHE='ile', DEDANS='1'); bip.settled(); n = N()
+check('pas une encoche : dans son coin, pas de case', not n['dedans'] and info()['coin'] and len(tiles()) == 2 and bip('cote', 0) == 'absente', tiles()); check('mais on sait ce que c’est', n['ecran'] == 'island 58 × 31', n['ecran'])
+bip('opened'); bip('pill', 4, 'Signaler un problème…'); o = bip('opened'); check('et « Signaler un problème » le dit', 'island%2058' in o[0], o)
 finish(bip)

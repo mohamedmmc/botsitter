@@ -41,17 +41,32 @@ struct English: Texts {
     let corners = ["Top left", "Top right", "Bottom left", "Bottom right"]
     let mapHint = "Click a corner: he leaps there, and it is his."
     let mapHintNotch = "Click a corner, or the notch: he goes there, and it is his home."
+    let notchSide = "Side of the notch"
+    let notchSideNote = "Automatic: where he covers none of your menus."
+    let notchSides = ["Automatic", "Left", "Right"]
     let mapRoaming = "He is roaming. Click a corner and he settles there."
     let dodgeBlind = "It needs a permission: General › Permissions."
     let onTopNote = "Otherwise he lives on the desktop, behind your windows."
     let wanderNote = "Otherwise he stays in his corner."
     let soundNote = "A permission, a question, a plan to approve."
     let quietNote = "His card still opens, without a sound."
+    let limitAlert = "Warn before the limit"
+    let limitAlertNote = "Under the notch, at 90% of your Claude plan, then at 100%."
+    func limitNear(_ name: String, _ share: String) -> String { "\(name): \(share)" }
+    func limitReached(_ name: String) -> String { "\(name): limit reached" }
+    func limitBack(_ time: String?, day: String?) -> String { (["resets"] + [day, time.map { "at \($0)" }].compactMap { $0 }).joined(separator: " ") }
     let talksNote = "His little words. Claude's cards stay."
     let automaticShort = "Automatic"
     let limitSessionShort = "5 h"
     let limitWeekShort = "Week"
+    let limitWeekRing = "Week"
     func askHim(_ name: String) -> String { "Ask \(name)" }
+    let updateNow = "Update Botsitter"
+    let updating = "Updating…"
+    func updateHint(_ version: String, _ current: String) -> String { "Botsitter \(version) is out (you have \(current)). It downloads, checks and installs itself, then comes back: your settings and permissions are kept." }
+    func updatingSaid(_ version: String) -> String { "Switching to \(version), I'll be right back!" }
+    func updateFailed(_ version: String) -> String { "I couldn't update myself: nothing has changed. Right-click me › Download Botsitter \(version)." }
+    func updated(_ version: String) -> String { "I'm back, in \(version)! 🎉" }
     func newBip(_ version: String) -> String { "Download Botsitter \(version)…" }
     func newBipHint(_ current: String) -> String { "A new version is out (you have \(current)). Opens its page on GitHub: download Botsitter.dmg, then open “Install Botsitter”. Your settings are kept." }
     let checkUpdates = "Check for updates"
@@ -162,7 +177,8 @@ struct English: Texts {
     let screenAsk = "Allow me (Settings › Privacy & Security › Screen & System Audio Recording) to see if I'm in the way."
     let connectAsk = "Plug me into Claude Code: right-click me › Connect to Claude Code."
     let updateAsk = "My Claude Code connection is from an older me: right-click me › Update the Claude Code connection."
-    func newBipSaid(_ version: String) -> String { "Botsitter \(version) is out! Right-click me › Download Botsitter \(version)." }
+    func newBipSaid(_ version: String) -> String { "Botsitter \(version) is out! Right-click me › Update Botsitter." }
+    func newBipToGet(_ version: String) -> String { "Botsitter \(version) is out! Right-click me › Download Botsitter \(version)." }
     let connectedToClaude = "Plugged in! Your Claude sessions talk to me from their next message, even those already open."
     let claudeUpdated = "Up to date! Your Claude sessions use it from their next message."
     let disconnectedFromClaude = "Unplugged. Your Claude sessions don't talk to me anymore."
@@ -221,7 +237,7 @@ struct English: Texts {
     let setupSwipesTitle = "Follow your swipes"
     let setupSwipesBody = "When you switch desktops, I run along with your fingers. I only listen to that gesture, never to what you type."
     let setupScreenTitle = "See if I'm in the way"
-    let setupScreenBody = "If I cover text or a button, I move aside. To see it, I only look right under me, and keep or send nothing."
+    let setupScreenBody = "If I cover text or a button, I move aside. To see it, I only look right around me, and keep or send nothing."
     let setupPrivacy = "Privacy & Security"
     let setupPaneSwipes = "Input Monitoring"
     let setupPaneScreen = "Screen & System Audio Recording"

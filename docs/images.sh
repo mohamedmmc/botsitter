@@ -30,6 +30,7 @@ for p in "${pids[@]}"; do wait "$p"; done; pids=()
 echo "→ Bip en images…"
 "$W/images" "$W" portraits
 "$W/images" "$W" & pids+=($!)
+for h in bip ronin rivet omega; do "$W/images" "$W" equipe "$h" & pids+=($!); done
 for l in en fr; do "$W/images" "$W" mots -AppleLanguages "($l)" & pids+=($!); done
 for p in "${pids[@]}"; do wait "$p"; done
 echo "→ Captures…"

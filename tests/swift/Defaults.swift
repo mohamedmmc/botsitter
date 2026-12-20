@@ -15,6 +15,7 @@ final class TestDefaults: UserDefaults {
     override func integer(forKey k: String) -> Int { d[k] as? Int ?? 0 }
     override func double(forKey k: String) -> Double { d[k] as? Double ?? 0 }
     override func string(forKey k: String) -> String? { d[k] as? String }
+    override func data(forKey k: String) -> Data? { d[k] as? Data }
     override func array(forKey k: String) -> [Any]? { d[k] as? [Any] }
     override func stringArray(forKey k: String) -> [String]? { d[k] as? [String] }
     override func dictionary(forKey k: String) -> [String: Any]? { d[k] as? [String: Any] }

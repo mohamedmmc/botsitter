@@ -6,6 +6,7 @@ say() { printf '{"type":"result","is_error":%s,"result":"%s"}\n' "$1" "$2"; }
 case "$(cat "$HOME/mode")" in
   connecte) sleep "$(cat "$HOME/delai" 2>/dev/null || echo 0)"; say false "$L" ;;
   depassement) say false "${L/your subscription to power your Claude Code usage/your overages to power your Claude Code usage. We will automatically switch you back to your subscription rate limits when they reset}" ;;
+  mesure) say false "$(cat "$HOME/mesure")" ;;
   sorti) say false 'Estimated cost: $0.00\nUsage: 0 input' ;;
   panne) say false 'You are currently using your subscription to power your Claude Code usage\n\nFailed to load usage data' ;;
   erreur) say true 'Current session: 42% used' ;;

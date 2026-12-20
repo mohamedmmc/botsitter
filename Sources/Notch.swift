@@ -1,15 +1,25 @@
 import AppKit
 import QuartzCore
 
-/// A screen's notch, and where he lives in it: the black goes on at its right, just wide enough for him (one ear only: it
-/// takes half as much of the menu bar as two).
+/// A screen's notch, and where he lives in it: the black goes on at one side of it, just wide enough for him (one ear only:
+/// it takes half as much of the menu bar as two).
 struct NotchSpot: Equatable {
     /// The notch itself, on the screen.
     let notch: NSRect
+    /// The side his ear is at: 1, the right; -1, the left.
+    var side: CGFloat = 1
 
     init?(_ s: NSScreen) {
-        guard let r = Self.cutout(s) else { return nil }
+        guard let r = Self.cutout(s), !Self.isIsland(r, s.frame.width) else { return nil }
         notch = r
+    }
+
+    /// The MacBook Pros of late 2026 have no notch but a small island (58 points, against 185 for a notch), in which macOS
+    /// shows things of its own, over every app: nowhere to live. As a share of the screen, whatever its scale.
+    static func isIsland(_ r: NSRect, _ screen: CGFloat) -> Bool { r.width < screen * 0.08 }
+    /// What there is at the top of these screens, for « Report a problem »: « notch 185 × 32 », « island 58 × 31 ».
+    static var described: String? {
+        NSScreen.screens.lazy.compactMap { s in cutout(s).map { "\(isIsland($0, s.frame.width) ? "island" : "notch") \(Int($0.width)) × \(Int($0.height))" } }.first
     }
 
     /// The first screen that has one (his Mac's own), nil if none has.
@@ -23,10 +33,19 @@ struct NotchSpot: Equatable {
 
     /// How big he is there: his whole height fits, whoever he is.
     func unit(_ b: Build) -> CGFloat { (min(2.5, (notch.height - 8) / (b.head + 0.2)) * 4).rounded(.down) / 4 }
-    /// Where he stands: his feet, a little above the ear's lower edge.
-    func feet(_ b: Build) -> CGPoint { CGPoint(x: (notch.maxX + 3 + b.half * unit(b)).rounded(), y: notch.minY + 4) }
-    /// The ear, beside the notch.
-    func ear(_ b: Build) -> NSRect { NSRect(x: notch.maxX, y: notch.minY, width: (2 * b.half * unit(b) + 9).rounded(.up), height: notch.height) }
+    /// Where he stands: his feet, a little above the ear's lower edge. `out`: 1, beside the notch; 0, behind it, where
+    /// nothing of him can be seen (there is no screen there).
+    func feet(_ b: Build, out: CGFloat = 1) -> CGPoint {
+        let beside = 3 + b.half * unit(b), behind: CGFloat = -34
+        return CGPoint(x: ((side > 0 ? notch.maxX : notch.minX) + side * (behind + (beside - behind) * out)).rounded(), y: notch.minY + 4)
+    }
+    /// The ear, beside the notch, around him (`b`; nil: he is behind it), and past him, that much for `marks`: past what he
+    /// holds at that side too.
+    func ear(_ b: Build?, marks: CGFloat = 0) -> NSRect {
+        let held = b.map { max(0, ((side > 0 ? $0.reach.right : $0.reach.left) * 9.6 - $0.half) * unit($0) - 3) } ?? 0
+        let w = ((b.map { 2 * $0.half * unit($0) + 9 } ?? (marks > 0 ? 8 : 0)) + (marks > 0 ? held + marks + 2 : 0)).rounded(.up)
+        return NSRect(x: side > 0 ? notch.maxX : notch.minX - w, y: notch.minY, width: w, height: notch.height)
+    }
 
     /// How far `p` is from the notch, 0 inside it.
     func distance(_ p: CGPoint) -> CGFloat {
@@ -41,14 +60,36 @@ struct NotchSpot: Equatable {
     }
 }
 
+/// What his ear says of your sessions while the notch is closed: a still dot for each, past him, its color what it is doing.
+struct EarMarks: Equatable {
+    var dots: [TeamArt.Scene] = []
+    /// The fullest limit of your plan, from 90 % until it starts over: a ring, over them.
+    var ring: Int?
+    private static let dot: CGFloat = 5, gap: CGFloat = 2, round: CGFloat = 10
+    private var columns: Int { ring != nil && dots.count > 2 ? 2 : 1 }
+    private var dotted: CGFloat { dots.isEmpty ? 0 : CGFloat(columns) * (Self.dot + Self.gap) - Self.gap }
+    var width: CGFloat { max(dotted, ring == nil ? 0 : Self.round) }
+
+    /// Each dot, then the ring, in a column `height` high, from its top left.
+    func places(_ height: CGFloat) -> (dots: [NSRect], ring: NSRect) {
+        let d = Self.dot, step = d + Self.gap, rows = (dots.count + columns - 1) / columns
+        let under = dots.isEmpty ? 0 : CGFloat(rows) * step - Self.gap, over = ring == nil ? 0 : Self.round + (dots.isEmpty ? 0 : 3)
+        let top = ((height - over - under) / 2).rounded(), left = (width - dotted) / 2
+        return (dots.indices.map { NSRect(x: left + CGFloat($0 % columns) * step, y: top + over + CGFloat($0 / columns) * step, width: d, height: d) },
+                NSRect(x: (width - Self.round) / 2, y: top, width: Self.round, height: Self.round))
+    }
+}
+
 /// The black beside the notch: a window of its own, under his, that clicks go through (his own takes them).
 final class NotchEar {
     /// Over the menu bar, under the menus.
     static let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
 
     let window = BotPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 40), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    private let shape = CAShapeLayer()
+    private let shape = CAShapeLayer(), column = CALayer(), ring = LimitRing()
+    private var dots: [CALayer] = []
     private(set) var isOpen = false
+    private(set) var marks = EarMarks()
     private var spot: NotchSpot?
     private var width: CGFloat = 0
 
@@ -60,25 +101,91 @@ final class NotchEar {
         v.wantsLayer = true
         shape.fillColor = .black
         root.addSublayer(shape)
+        root.addSublayer(column)
+        ring.isHidden = true
+        column.addSublayer(ring)
         window.contentView = v
     }
 
-    /// Opens beside that notch, `width` wide, like something soft; at once without `animated`.
+    /// These dots, along its outer edge (`open` it as wide as they need). Nothing is drawn again until one changes.
+    func show(_ m: EarMarks, animated: Bool) {
+        guard m != marks else { return }
+        let appears = marks.width == 0
+        marks = m
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        while dots.count > m.dots.count { dots.removeLast().removeFromSuperlayer() }
+        while dots.count < m.dots.count { dots.append(CALayer()); column.addSublayer(dots.last!) }
+        placeMarks()
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            for (l, s) in zip(dots, m.dots) { l.backgroundColor = s.color?.cgColor }
+        }
+        CATransaction.commit()
+        if appears { reveal(animated) }
+    }
+
+    /// Once the black is there for them.
+    private func reveal(_ animated: Bool) {
+        column.removeAnimation(forKey: "in")
+        guard animated else { return }
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = 0
+        a.duration = 0.2
+        a.beginTime = CACurrentMediaTime() + 0.18
+        a.fillMode = .backwards
+        column.add(a, forKey: "in")
+    }
+
+    private func placeMarks() {
+        guard let s = spot else { return }
+        let h = s.notch.height, out = s.notch.width / 2 + width - 6
+        column.frame = NSRect(x: s.side > 0 ? out - marks.width : window.frame.width - out, y: 4, width: marks.width, height: h)
+        let p = marks.places(h), up = { (r: NSRect) in NSRect(x: r.minX, y: h - r.maxY, width: r.width, height: r.height) }
+        for (l, r) in zip(dots, p.dots) {
+            l.frame = up(r)
+            l.cornerRadius = r.width / 2
+        }
+        ring.isHidden = marks.ring == nil
+        if let n = marks.ring { ring.show(n, in: up(p.ring), width: 2.5) }
+    }
+
+    /// Opens beside that notch, `width` wide, like something soft; at once without `animated`. At another side, or another
+    /// notch: from behind it again.
     func open(_ s: NotchSpot, _ width: CGFloat, animated: Bool) {
         let moved = s != spot
         guard !isOpen || moved || width != self.width else { return }
+        if moved { shape.removeAllAnimations(); shape.path = nil }
         spot = s
         self.width = width
-        window.setFrame(NSRect(x: s.notch.midX, y: s.notch.minY - 4, width: s.notch.width / 2 + width + 24, height: s.notch.height + 4), display: false)
+        // (Room for a wider ear: its window does not move as it grows.)
+        let w = s.notch.width / 2 + max(width, 70) + 24
+        window.setFrame(NSRect(x: s.side > 0 ? s.notch.midX : s.notch.midX - w, y: s.notch.minY - 4, width: w, height: s.notch.height + 4), display: false)
+        let was = column.position
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        placeMarks()
+        column.opacity = 1
+        CATransaction.commit()
+        if !isOpen || moved { reveal(animated) } else if animated, column.animation(forKey: "in") == nil, was != column.position {
+            let a = CABasicAnimation(keyPath: "position")        // along with the edge
+            a.fromValue = NSValue(point: was)
+            a.duration = 0.2
+            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            column.add(a, forKey: "move")
+        }
         isOpen = true
         window.orderFrontRegardless()
-        go(width, animated && !moved || animated && shape.path == nil)
+        go(width, animated)
     }
 
     /// Back behind the notch.
     func close(animated: Bool) {
         guard isOpen else { return }
         isOpen = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        column.opacity = 0
+        CATransaction.commit()
         go(0, animated)
         DispatchQueue.main.asyncAfter(deadline: .now() + (animated ? 0.3 : 0)) { [weak self] in
             if let self, !self.isOpen { self.window.orderOut(nil); self.shape.path = nil }
@@ -111,18 +218,18 @@ final class NotchEar {
         shape.add(a, forKey: "path")
     }
 
-    /// From the middle of the notch, where nothing can be seen of it, to `w` past its right edge.
+    /// From the middle of the notch, where nothing can be seen of it, to `w` past its edge, at his side.
     private func path(_ w: CGFloat, _ s: NotchSpot) -> CGPath {
-        var up = CGAffineTransform(translationX: 0, y: 4 + s.notch.height)
+        var up = CGAffineTransform(a: s.side, b: 0, c: 0, d: 1, tx: s.side > 0 ? 0 : window.frame.width, ty: 4 + s.notch.height)
         let p = Self.outline(left: 0, right: s.notch.width / 2 + w, down: s.notch.height, round: 9, flare: 6 * min(1, w / 12))
         return p.copy(using: &up) ?? p
     }
 
     /// The black, from the top of the screen at the middle of the notch: the same corners as the notch's own, and the small
-    /// curves that join it to the top of the screen (none at its left if nothing is there). Always as many points: one
-    /// turns into another.
-    static func outline(left: CGFloat, right: CGFloat, down: CGFloat, round r: CGFloat, flare: CGFloat) -> CGPath {
-        let p = CGMutablePath(), l = min(left, r), f = min(left, flare)
+    /// curves that join it to the top of the screen (none on a side with nothing there). Always as many points: one turns
+    /// into another.
+    static func outline(left: CGFloat, right: CGFloat, down: CGFloat, round: CGFloat, flare wide: CGFloat) -> CGPath {
+        let p = CGMutablePath(), l = min(left, round), f = min(left, wide), r = min(right, round), flare = min(right, wide)
         p.move(to: CGPoint(x: l - left, y: -down))
         p.addLine(to: CGPoint(x: right - r, y: -down))
         p.addQuadCurve(to: CGPoint(x: right, y: r - down), control: CGPoint(x: right, y: -down))

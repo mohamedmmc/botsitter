@@ -77,11 +77,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         bot.onSessionClick = { [weak self] id in self?.link.openFromBubble(id) }
         bot.contextOf = { [weak self] id in self?.link.context(of: id) }
+        bot.isInFront = { [weak self] id in self?.link.isInFront(id) ?? false }
         bot.onSessionAnswer = { [weak self] id, ask, allow in self?.link.answer(sessionID: id, ask: ask, allow: allow) }
         bot.onAlertClick = { [weak self] in self?.link.openMostRelevant() }
         watchTermination()
         Variant.takeOver { [weak self] in self?.link.start() }
-        if defaults.bool(forKey: "justInstalled") {
+        if let v = SelfUpdate.arrived() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.bot.greet(txt.updated(v)) }
+        } else if defaults.bool(forKey: "justInstalled") {
             // Straight out of the installer: his first hello.
             defaults.removeObject(forKey: "justInstalled")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.bot.greet(txt.setupAllSet) }
@@ -138,10 +141,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// A newer Bip is out: a word, once per version. His menu keeps the line that opens the download page.
+    /// A newer Bip is out: a word, once per version. His menu keeps the line that updates him.
     private func tellNewBip() {
-        guard let v = Updates.shared.available, defaults.string(forKey: "newBipTold") != v, !bot.unseen, !bot.napping else { return }
-        if bot.tell(txt.newBipSaid(v), 8) { defaults.set(v, forKey: "newBipTold") }
+        guard let v = Updates.shared.available, defaults.string(forKey: "newBipTold") != v, !bot.unseen, !bot.napping, !SelfUpdate.shared.running else { return }
+        if bot.tell(SelfUpdate.shared.possible ? txt.newBipSaid(v) : txt.newBipToGet(v), 8) { defaults.set(v, forKey: "newBipTold") }
+    }
+
+    /// The line of his menu, and the button of his settings: a newer Bip is out.
+    func updateLine(_ v: String) -> (title: String, hint: String, on: Bool) {
+        let one = SelfUpdate.shared
+        return one.running ? (txt.updating, txt.updateHint(v, Updates.current), false)
+            : one.possible ? (txt.updateNow, txt.updateHint(v, Updates.current), true) : (txt.newBip(v), txt.newBipHint(Updates.current), true)
+    }
+
+    /// He puts himself in the new version (see `SelfUpdate`); where he can't, its page on GitHub.
+    @objc func update() {
+        guard let v = Updates.shared.available, SelfUpdate.shared.possible else { NSWorkspace.shared.open(Updates.page); return }
+        _ = bot.tell(txt.updatingSaid(v), 12)
+        SelfUpdate.shared.start { [weak self] in _ = self?.bot.tell(txt.updateFailed(v), 12) }
     }
 
     /// Set whenever the connection is read: at launch, when the menu opens, after a click that changes it.
@@ -201,7 +218,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         Updates.shared.check()
         if let v = Updates.shared.available {
-            add(txt.newBip(v), #selector(openNewBip), symbol: "arrow.down.circle.fill").toolTip = txt.newBipHint(Updates.current)
+            let line = updateLine(v), item = add(line.title, #selector(update), symbol: "arrow.down.circle.fill")
+            item.toolTip = line.hint
+            item.isEnabled = line.on
             m.addItem(.separator())
         }
 
@@ -360,7 +379,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openSettings() { SettingsWindow.show(for: self) }
-    @objc func openNewBip() { NSWorkspace.shared.open(Updates.page) }
     func reportBug() { NSWorkspace.shared.open(Updates.report) }
     func setChecksUpdates(_ on: Bool) {
         Updates.shared.enabled = on

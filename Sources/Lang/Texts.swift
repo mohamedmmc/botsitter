@@ -102,19 +102,34 @@ protocol Texts {
     var corners: [String] { get }          // top left, top right, bottom left, bottom right
     var mapHint: String { get }          // under his screen in small
     var mapHintNotch: String { get }     // the same, on a screen with a notch
+    var notchSide: String { get }
+    var notchSideNote: String { get }
+    var notchSides: [String] { get }     // automatic, left, right
     var mapRoaming: String { get }          // the same while he roams
     var dodgeBlind: String { get }          // under that switch, without the permission it needs
     var onTopNote: String { get }
     var wanderNote: String { get }
     var soundNote: String { get }
     var quietNote: String { get }
+    var limitAlert: String { get }
+    var limitAlertNote: String { get }
+    func limitNear(_ name: String, _ share: String) -> String
+    func limitReached(_ name: String) -> String
+    func limitBack(_ time: String?, day: String?) -> String
     var talksNote: String { get }
     var automaticShort: String { get }          // language: the one macOS asks for
     var limitSessionShort: String { get }          // menu: the 5-hour limit, on one line with the week
     var limitWeekShort: String { get }             // and with a model's own limit too
+    var limitWeekRing: String { get }              // under its ring in the notch: 7 letters at most
     func askHim(_ name: String) -> String    // above Dance, Code, Talk
     func newBip(_ version: String) -> String         // menu: a newer Bip can be downloaded
     func newBipHint(_ current: String) -> String
+    var updateNow: String { get }                   // menu: he does it all himself
+    var updating: String { get }
+    func updateHint(_ version: String, _ current: String) -> String
+    func updatingSaid(_ version: String) -> String
+    func updateFailed(_ version: String) -> String
+    func updated(_ version: String) -> String       // his first words in the new one
     var checkUpdates: String { get }
     var checkUpdatesHint: String { get }
     var reportBug: String { get }
@@ -208,6 +223,7 @@ protocol Texts {
     var connectAsk: String { get }               // first launch without the hook
     var updateAsk: String { get }                // plugged in by an older Bip: once per version, and on the icon's tooltip
     func newBipSaid(_ version: String) -> String  // a newer Bip is out: once per version
+    func newBipToGet(_ version: String) -> String // the same, where he can't put himself in it
     var connectedToClaude: String { get }
     var claudeUpdated: String { get }
     var disconnectedFromClaude: String { get }

@@ -41,17 +41,32 @@ struct French: Texts {
     let corners = ["En haut à gauche", "En haut à droite", "En bas à gauche", "En bas à droite"]
     let mapHint = "Clique sur un coin : il y file, et c'est le sien."
     let mapHintNotch = "Clique sur un coin, ou sur l'encoche : il y file, et c'est chez lui."
+    let notchSide = "Côté de l'encoche"
+    let notchSideNote = "Automatique : là où il ne couvre pas tes menus."
+    let notchSides = ["Automatique", "Gauche", "Droite"]
     let mapRoaming = "Il se balade. Clique sur un coin pour qu'il s'y installe."
     let dodgeBlind = "Il lui faut une autorisation : Général › Autorisations."
     let onTopNote = "Sinon il vit sur le bureau, derrière tes fenêtres."
     let wanderNote = "Sinon il reste dans son coin."
     let soundNote = "Une permission, une question, un plan à valider."
     let quietNote = "Sa carte s'ouvre quand même, sans bruit."
+    let limitAlert = "Prévenir avant la limite"
+    let limitAlertNote = "Sous l'encoche, à 90 % de ton forfait Claude, puis à 100 %."
+    func limitNear(_ name: String, _ share: String) -> String { "\(name) : \(share)" }
+    func limitReached(_ name: String) -> String { "\(name) : limite atteinte" }
+    func limitBack(_ time: String?, day: String?) -> String { (["reprend"] + [day.map { "le \($0)" }, time.map { "à \($0)" }].compactMap { $0 }).joined(separator: " ") }
     let talksNote = "Ses petits mots. Les cartes de Claude restent."
     let automaticShort = "Automatique"
     let limitSessionShort = "5 h"
     let limitWeekShort = "Sem."
+    let limitWeekRing = "Semaine"
     func askHim(_ name: String) -> String { "Demande à \(name)" }
+    let updateNow = "Mettre à jour Botsitter"
+    let updating = "Mise à jour…"
+    func updateHint(_ version: String, _ current: String) -> String { "Botsitter \(version) est sorti (tu as la \(current)). Il se télécharge, se vérifie, s'installe et revient tout seul : tes réglages et tes autorisations sont gardés." }
+    func updatingSaid(_ version: String) -> String { "Je passe en \(version), je reviens tout de suite !" }
+    func updateFailed(_ version: String) -> String { "Je n'ai pas pu me mettre à jour : rien n'a changé. Clic droit sur moi › Télécharger Botsitter \(version)." }
+    func updated(_ version: String) -> String { "Me revoilà, en \(version) ! 🎉" }
     func newBip(_ version: String) -> String { "Télécharger Botsitter \(version)…" }
     func newBipHint(_ current: String) -> String { "Une nouvelle version est sortie (tu as la \(current)). Ouvre sa page sur GitHub : télécharge Botsitter.dmg, puis ouvre « Install Botsitter ». Tes réglages sont gardés." }
     let checkUpdates = "Vérifier les mises à jour"
@@ -162,7 +177,8 @@ struct French: Texts {
     let screenAsk = "Autorise-moi (Réglages › Confidentialité et sécurité › Enregistrement de l'écran et de l'audio système) pour voir si je te gêne."
     let connectAsk = "Branche-moi sur Claude Code : clic droit sur moi › Connecter à Claude Code."
     let updateAsk = "Ma connexion à Claude Code date d'un ancien moi : clic droit sur moi › Mettre à jour la connexion à Claude Code."
-    func newBipSaid(_ version: String) -> String { "Botsitter \(version) est sorti ! Clic droit sur moi › Télécharger Botsitter \(version)." }
+    func newBipSaid(_ version: String) -> String { "Botsitter \(version) est sorti ! Clic droit sur moi › Mettre à jour Botsitter." }
+    func newBipToGet(_ version: String) -> String { "Botsitter \(version) est sorti ! Clic droit sur moi › Télécharger Botsitter \(version)." }
     let connectedToClaude = "Branché ! Tes sessions Claude me parlent dès leur prochain message, même celles déjà ouvertes."
     let claudeUpdated = "À jour ! Tes sessions Claude en profitent dès leur prochain message."
     let disconnectedFromClaude = "Débranché. Tes sessions Claude ne me parlent plus."
@@ -218,7 +234,7 @@ struct French: Texts {
     let setupSwipesTitle = "Suivre tes swipes"
     let setupSwipesBody = "Quand tu changes de bureau, je cours avec toi, au rythme de tes doigts. Je n'écoute que ce geste, jamais ce que tu tapes."
     let setupScreenTitle = "Voir si je te gêne"
-    let setupScreenBody = "Si je cache du texte ou un bouton, je me pousse. Pour le voir, je regarde juste sous moi, sans rien garder ni envoyer."
+    let setupScreenBody = "Si je cache du texte ou un bouton, je me pousse. Pour le voir, je regarde juste autour de moi, sans rien garder ni envoyer."
     let setupPrivacy = "Confidentialité et sécurité"
     let setupPaneSwipes = "Surveillance de l'entrée"
     let setupPaneScreen = "Enregistrement de l'écran et de l'audio système"

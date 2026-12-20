@@ -714,7 +714,7 @@ final class ClaudeLink {
             let pending = hook.missingEvents + hook.outdatedEvents.map { "\($0) (entrée à revoir)" } + (hook.scriptOutdated ? ["script"] : [])
             let models = Dictionary(self.bubbleModels.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             return [
-                "version": Variant.label,
+                "version": Variant.label, "mise_a_jour": SelfUpdate.shared.running ? "en cours" : SelfUpdate.shared.trouble.map { "ratée : " + $0 } ?? (SelfUpdate.shared.possible ? "possible" : "à la main"),
                 "claude_code": (hook.hooked ? "connecté" : "non connecté") + (self.isAlive ? ", vivant" : "")
                     + (hook.needsUpdate ? ", à mettre à jour (\(pending.joined(separator: ", ")))" : ""),
                 "mode": "\(self.overall)",
@@ -2144,11 +2144,14 @@ final class ClaudeLink {
     /// the one you wrote to last there (an app holds several sessions: another tab's request is not before your
     /// eyes). Bip's card still shows, without the sound. Only looked at when a request comes (one question to
     /// macOS, nothing kept running).
-    private func watching(_ s: ClaudeSession) -> Bool {
-        guard let app = s.appBundleID, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == app,
-              Self.secondsSinceInput() < 5 else { return false }
+    private func watching(_ s: ClaudeSession) -> Bool { Self.secondsSinceInput() < 5 && isInFront(s) }
+
+    /// Its app is in front, and it is the one you wrote to last there.
+    private func isInFront(_ s: ClaudeSession) -> Bool {
+        guard let app = s.appBundleID, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == app else { return false }
         return Self.isLastWritten(s, among: sessions.values.filter { $0.appBundleID == app })
     }
+    func isInFront(_ id: String) -> Bool { sessions[id].map(isInFront) ?? false }
 
     /// Of these sessions, the one you sent a message to last. The only one there is, even if Bip heard no message.
     static func isLastWritten(_ s: ClaudeSession, among all: [ClaudeSession]) -> Bool {
@@ -2573,6 +2576,17 @@ final class ClaudeLink {
     /// 3:30pm" (or "Jan 2, 2027, 9am"), or an older "…limit reached|1734567890". In Bip's language and your
     /// region's clock, with the day when it isn't today. Nil when none says.
     static func resumeTime(_ texts: [String?], now: Date = Date(), locale: Locale = clockLocale) -> (day: String?, time: String)? {
+        guard let when = resumeDate(texts, now: now) else { return nil }
+        let f = DateFormatter()
+        f.locale = locale
+        f.setLocalizedDateFormatFromTemplate("jmm")
+        let time = f.string(from: when)
+        guard !Calendar.current.isDate(when, inSameDayAs: now) else { return (nil, time) }
+        f.setLocalizedDateFormatFromTemplate("dMMM")
+        return (f.string(from: when), time)
+    }
+
+    static func resumeDate(_ texts: [String?], now: Date = Date()) -> Date? {
         var cal = Calendar.current
         cal.timeZone = .current
         var when: Date?
@@ -2595,14 +2609,7 @@ final class ClaudeLink {
                 }
             }
         }
-        guard let when else { return nil }
-        let f = DateFormatter()
-        f.locale = locale
-        f.setLocalizedDateFormatFromTemplate("jmm")
-        let time = f.string(from: when)
-        guard !cal.isDate(when, inSameDayAs: now) else { return (nil, time) }
-        f.setLocalizedDateFormatFromTemplate("dMMM")
-        return (f.string(from: when), time)
+        return when
     }
 
     /// Bip's language, your region's clock (24 h in France, even in English).

@@ -35,7 +35,7 @@ Claude veut lancer une commande ? Bip te montre laquelle. Clique sur **Autoriser
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/images/fr/bulle.webp" alt="Une bulle ouverte à côté de Bip : Corriger le bug du panier, modifie panier.js"><br><b>Passe la souris sur une bulle</b><br>Tu vois ce que fait Claude.</td>
+    <td align="center" width="50%"><img src="docs/images/fr/bulle.webp" alt="Une bulle ouverte au-dessus de la tête de Bip : Corriger le bug du panier, modifie panier.js"><br><b>Passe la souris sur une bulle</b><br>Tu vois ce que fait Claude.</td>
     <td align="center" width="50%"><img src="docs/images/fr/menu.webp" alt="Le menu de Bip : ses actions, les sessions Claude et les limites d'usage"><br><b>Fais un clic droit sur Bip</b><br>Tout est là : sessions, limites, réglages.</td>
   </tr>
 </table>

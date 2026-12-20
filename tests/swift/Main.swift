@@ -151,7 +151,7 @@ func run(_ c: [String]) -> Any {
     case "rightclick":
         guard over() else { return "ne prend pas la souris" }
         return "menu de \(menuOpened { w.sendEvent(event(.rightMouseDown, w.convertPoint(fromScreen: onHim), w)) }) lignes"
-    case "drag":                // pris là où il est, mené en c[3] secondes jusqu'en c[1], c[2], puis lâché (c[4] : gardé en main)
+    case "drag":                // pris là où il est, mené en c[3] secondes jusqu'en c[1], c[2], puis lâché (c[4] : « garder » en main, « lancer » lâché en pleine course)
         guard over() else { return "ne prend pas la souris" }
         let from = onHim, to = CGPoint(x: Double(c[1])!, y: Double(c[2])!), long = Double(c[3])!, t0 = CACurrentMediaTime()
         func send(_ t: NSEvent.EventType) { w.sendEvent(event(t, w.convertPoint(fromScreen: tMouse), w)) }
@@ -166,8 +166,8 @@ func run(_ c: [String]) -> Any {
             r.append([k, bot.tShrink, bot.tEar, hypot(bot.tPos.x - tMouse.x, bot.tPos.y - tMouse.y)])
             if k >= 1 { break }
         }
-        if c.count > 4 { return r }
-        _ = spin(0.15)          // posé, pas lancé
+        if c.count > 4, c[4] != "lancer" { return r }
+        if c.count <= 4 { _ = spin(0.15) }          // posé, pas lancé
         send(.leftMouseUp)
         tPressed = 0; tClicked = CACurrentMediaTime()
         return r

@@ -46,11 +46,15 @@ story('dans l’encoche : prévenir avant la limite'); home(); program('mesure')
 def measure(five, week, hours=2):
     at = lambda h: time.strftime('%b %-d at %-I:%M%p', time.localtime(time.time() + h * 3600)).replace('AM', 'am').replace('PM', 'pm')
     with open(HOME + '/mesure', 'w') as f: f.write(f'Current session: {five}% used · resets {at(hours)} (Africa/Tunis)\\nCurrent week (all models): {week}% used · resets {at(70)} (Africa/Tunis)')
-def look(*m): measure(*m); n = asked(); bip('dixminutes'); until(lambda: asked() > n, 3); return until(lambda: plain(N()['languette']), 1.5)
+def look(*m):
+    """Ces chiffres-là, demandés : la languette dès qu'elle sort (sur un Mac lent, la question se voit parfois après elle)."""
+    measure(*m); n = asked(); bip('dixminutes')
+    t = until(lambda: plain(N()['languette']) or (asked() > n and '…'), 4)
+    return (until(lambda: plain(N()['languette']), 1.5) if t == '…' else t) or ''
 N = lambda: bip('notch'); gone = lambda: until(lambda: not N()['languette'], 8)
 measure(70, 20); bip = Bip(ENCOCHE='dedans'); bip.settled(); bip.far(); until(lambda: N()['dedans'], 3)
 check('personne ne travaille : rien n’est demandé', asked() == 0); hook(1, 'UserPromptSubmit', prompt='a'); check('une session travaille : une question, une seule', bool(until(lambda: asked() == 1, 4)) and not N()['languette'] and N()['anneau'] == 0)
-b = bip('bot')['bornes']; NOTCH = (b[0] + b[2]) / 2, bip('bot')['haut'] - 10; wide = N()['oreille_pt']; t = look(93, 20); t0 = time.time(); check('93 % : une languette sous l’encoche', t.startswith('5 h : 93 % · reprend ') and ' à ' in t, t)
+b = bip('bot')['bornes']; NOTCH = (b[0] + b[2]) / 2, bip('bot')['haut'] - 10; wide = N()['oreille_pt']; t = look(93, 20); t0 = time.time(); check('93 % : une languette sous l’encoche', t.startswith('5 h : 93 % · reprend ') and (' à ' if time.localtime(time.time() + 7200).tm_mday == time.localtime().tm_mday else ' le ') in t, t)      # (après 22 h, elle repart demain)
 check('un anneau rejoint les points', until(lambda: N()['anneau'] == 93 and N()['oreille_pt'] > wide, 2), [wide, N()['oreille_pt']]); gone(); check('elle remonte après six secondes', 5 < time.time() - t0 < 7, f'{time.time() - t0:.1f} s'); check('l’anneau reste', N()['anneau'] == 93)
 t = look(96, 20); check('96 % : rien de plus, l’anneau suit', not t and N()['anneau'] == 96, t); t = look(100, 91); check('100 % : une autre', t.startswith('5 h : limite atteinte'), t); gone()
 t = until(lambda: plain(N()['languette']), 3); check('et la semaine ensuite, chacune son tour', t.startswith('Semaine : 91 %') and ' le ' in t, t); time.sleep(.5); bip('mouse', *NOTCH); check('ouverte avant que tu aies pu la lire : elle revient ensuite', bool(until(lambda: N()['ouverte'] != 'non' and not N()['languette'], 3)) and bip.far() == 'ok' and bool(until(lambda: N()['languette'], 4)), N()['languette']); gone(); told = bip('dites'); bip.close()

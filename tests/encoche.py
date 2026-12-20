@@ -48,8 +48,8 @@ xs = [f['x'] for f in T]; check('par-derrière l’encoche, jamais devant l’é
 barre(10, 12); n = N(); check('des menus aussi à gauche : il se glisse derrière', n['derriere'] and n['alpha'] == 0 and not n['oreille'], n['derriere']); check('toujours chez lui', n['dedans'] and n['chez_lui'])
 bip('mouse', MID, TOP - 10); check('la souris sur l’encoche l’ouvre quand même', bool(until(lambda: N()['ouverte'] != 'non', 2))); bip.far(); until(lambda: N()['ouverte'] == 'non', 3)
 bip('tile', 1); bip('voyage', 1.4); check('son coin, de derrière l’encoche', not N()['dedans'] and N()['alpha'] == 1 and info()['coin']); bip('tile', 1); bip('voyage', 1.4); check('et il y retourne : derrière, les menus y sont toujours', until(lambda: N()['derriere'], 3), side())
-barre('cachée'); check('plein écran, pas de barre : il ne bouge pas', N()['derriere']); barre(10, -1); check('la gauche inconnue (sans l’autorisation) : à gauche, plutôt que sur des icônes', left(), side())
-barre(300, -1); check('la droite de nouveau libre : il y revient', inside() and side() == ('droite', False), info()['corps'])
+barre('cachée'); check('plein écran, pas de barre : il ne bouge pas', N()['derriere']); barre(10, -1); check('la gauche inconnue (sans l’autorisation) : à gauche, plutôt que sur des icônes', until(left, 3), side())
+barre(300, -1); check('la droite de nouveau libre : il y revient', until(lambda: inside() and side() == ('droite', False), 3), info()['corps'])
 bip('mouse', MID + 110, TOP - 45); bip('barre', 10, 200); time.sleep(.8); check('sous ta souris, il ne change pas de côté', side()[0] == 'droite'); bip.far(); check('il le fait une fois la souris partie', until(left, 3), side())
 row(2); check('réglages, à droite : il y va, menus ou pas', until(inside, 3), side()); row(1); check('à gauche', until(left, 3), side()); a = bip('barre', 300, 300); time.sleep(.6); check('choisi à la main : il ne regarde plus la barre', bip('barre', 300, 300) == a and left()); row(0); check('automatique : de nouveau à droite', until(inside, 3), side())
 

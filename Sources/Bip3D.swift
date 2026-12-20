@@ -142,6 +142,10 @@ final class Bip3D {
     }
     /// His middle, from the Metal layer's centre (not 0 when the layer stops short on one side).
     private var bipX: CGFloat = 0
+    /// The layer's next place, given to it along with the first frame drawn for it (see `render`).
+    private var newPlace: (frame: CGRect, gravity: CALayerContentsGravity, bipX: CGFloat)?
+    /// Until then, frames go to the screen with what else changes there (see `render`).
+    private var withMovesUntil: Double = 0
 
     // Blinking without drawing. Every frame wakes the graphics driver, which then holds about 40 MB more for a
     // second; at rest his blinks were most of his frames. Once he has been still for a moment, the closed eyes
@@ -325,19 +329,12 @@ final class Bip3D {
         let size = CGSize(width: left + right, height: areaSize.height)
         let px = CGSize(width: (size.width * pixelScale).rounded(), height: (size.height * pixelScale).rounded())
         if px != pixelSize { makeTargets(px) }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        metal.transform = CATransform3DIdentity      // a frame is only meaningful without it
-        metal.frame = CGRect(x: half - left, y: 0, width: size.width, height: size.height)
-        metal.contentsScale = pixelScale
-        // Widened or narrowed, the side away from the bubbles stays put: until the next frame is drawn, the last
-        // one keeps him exactly where he is.
-        metal.contentsGravity = tightSide < 0 ? .right : tightSide > 0 ? .left : .resize
-        CATransaction.commit()
+        // The layer moves only with the frame drawn for its new place, in the same screen refresh: moved at once, it
+        // kept the last frame a refresh longer, the wrong way round when his bubbles changed sides as he passed the
+        // middle of the screen (he jumped a reach aside and back).
+        newPlace = (CGRect(x: half - left, y: 0, width: size.width, height: size.height),
+                    tightSide < 0 ? .right : tightSide > 0 ? .left : .resize, (left - right) / 2)
         cut(at: cutAt, always: true)
-        bipX = (left - right) / 2
-        shownBreath = .nan                           // set again at the next update
-        rig?.dropHover()
         forceRender = true
         // Put the feet (scene origin) exactly `feetPad` above the bottom edge, `left` points from the left one.
         let e = Self.elevation
@@ -408,7 +405,7 @@ final class Bip3D {
 
     /// Draws one frame on the GPU and presents it. Skipped (false) if the last one is still drawing.
     @discardableResult
-    private func render() -> Bool {
+    private func render(now: Bool = false) -> Bool {
         guard !inFlight, let drawable = metal.nextDrawable(), let cb = queue.makeCommandBuffer(),
               let pd = pass(into: drawable.texture) else { return false }
         // SceneKit draws what was committed, not the nodes as just written: the rig is only written for a frame
@@ -418,10 +415,42 @@ final class Bip3D {
         renderer.render(atTime: CACurrentMediaTime() - startTime, viewport: CGRect(origin: .zero, size: pixelSize),
                         commandBuffer: cb, passDescriptor: pd)
         framesPresented += 1
-        cb.present(drawable)
-        cb.commit()
         lastFrame = cb
+        // In the same screen refresh as the layer's new place, or as the window's new size (`presentNow`), and so are
+        // the frames just after: set back while the change still waited to be shown, it showed a refresh without them.
+        let t = CACurrentMediaTime()
+        if now || newPlace != nil { withMovesUntil = t + 0.05 }
+        guard t < withMovesUntil else {
+            if metal.presentsWithTransaction { metal.presentsWithTransaction = false }
+            cb.present(drawable)
+            cb.commit()
+            return true
+        }
+        metal.presentsWithTransaction = true
+        if let p = newPlace {
+            newPlace = nil
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            metal.bounds = CGRect(origin: .zero, size: p.frame.size)        // (its breathing transform stays on)
+            metal.position = CGPoint(x: p.frame.midX, y: p.frame.midY)
+            metal.contentsScale = pixelScale
+            metal.contentsGravity = p.gravity
+            CATransaction.commit()
+            bipX = p.bipX
+            shownBreath = .nan                       // set again at the next update
+            rig?.dropHover()
+        }
+        cb.commit()
+        cb.waitUntilScheduled()
+        drawable.present()
         return true
+    }
+
+    /// One frame at once, shown along with what changes on screen in the same go (his size, his place). Otherwise the
+    /// last frame, drawn at his size before, stays one or two frames longer: he flashed big as he landed in the notch.
+    func presentNow() {
+        if inFlight { lastFrame?.waitUntilCompleted() }
+        if pixelSize.width > 0, render(now: true) { forceRender = false }
     }
 
     /// One frame's pass: drawn with 4 samples, resolved into `target`.

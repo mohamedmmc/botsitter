@@ -757,6 +757,20 @@ final class Bot: NSObject {
         setHome(cornerPoint(near: p, on: scr))
         requestCheck("posé dans son coin", after: leap(to: home ?? pos, now) + 0.6)
     }
+    /// Picked in his settings ("haut-droite"…): that corner of the screen he is on, his from now on.
+    func settle(_ corner: String) {
+        guard !isDragging else { return }
+        let now = CACurrentMediaTime(), scr = screen(for: pos)
+        leaveHidingPlace()
+        chase = nil
+        leapIntoCorner(near: ScreenCorners.point(corner, on: scr), on: scr, now)
+        if act != .alert { start(.idle, now, 1.8) }
+    }
+
+    /// The screen he lives on, and his corner there.
+    var ownScreen: NSScreen { screen(for: home ?? pos) }
+    var corner: String? { home.map { ScreenCorners.name(of: $0, on: screen(for: $0)) } }
+
     func dance() { fromMenu(startDance) }
 
     /// Asked for from the menu. Hiding past his edge, or faded in his corner, he would do it out of sight: he comes

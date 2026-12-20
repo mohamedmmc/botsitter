@@ -24,7 +24,7 @@ for who in WHO[1:]:
     story(who); bip.far(); check('il arrive, en 3D', pick(who) == 'ok' and info()['perso'] == who and info()['style'] == '3d', info()['perso'])
     said = until(lambda: info()['parole'], 4); check('et dit bonjour à sa façon', bool(said) and words(said, 'hello'), said)
     c = bip('choices'); name = who.capitalize(); check('le menu le montre, le style grisé dit pourquoi', c[0]['pris'] == WHO.index(who) and not c[2]['actif'] and c[2]['pris'] == 0 and name in c[2]['bulle'], c[2]['bulle'])
-    check('le style ne se change pas', bip('segment', 1, 2) == 'grisé' and info()['style'] == '3d'); check(f'« {name} parle »', bip.item(f'{name} parle') is not None)
+    check('le style ne se change pas', bip('segment', 1, 2) == 'grisé' and info()['style'] == '3d'); check(f'« {name} parle »', bip.switch(f'{name} parle') is not None)
     check('retenu pour la prochaine fois', bip('saved', 'hero') == who); voices[who] = bip('voice')
     check('son bonjour fini', until(lambda: info()['act'] != 'wave', 12))
     for corner in ('haut-gauche', 'haut-droite', 'bas-gauche', 'bas-droite'):
@@ -51,9 +51,9 @@ check('Bip revient, en Pixel comme avant', b['perso'] == 'bip' and b['style'] ==
 check('son style se choisit de nouveau', bip('choices')[2]['actif'] and bip('segment', 0, 2) == 'ok' and info()['style'] == '3d')
 for i in range(2): hook(i, 'SessionEnd')
 
-story('leurs mots'); bip('item', 'English'); english = {}
+story('leurs mots'); bip('language', 1); english = {}
 for who in WHO: pick(who); english[who] = bip('voice')
-bip('item', 'Français'); pick('bip')
+bip('language', 2); pick('bip')
 for lang, V in (('français', voices), ('anglais', english)):
     check(f'{lang} : chacun en a pour chaque moment', all(L and all(L) for v in V.values() for L in v.values()) and len({tuple(sorted(v)) for v in V.values()}) == 1)
     check(f'{lang} : aucun ne parle comme un autre', all(not set(V[a]['chatter'] + V[a]['hello'] + V[a]['oops']) & set(V[b]['chatter'] + V[b]['hello'] + V[b]['oops']) for n, a in enumerate(WHO) for b in WHO[n + 1:]))

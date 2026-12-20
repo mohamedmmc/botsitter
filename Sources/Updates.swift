@@ -2,7 +2,7 @@ import Foundation
 
 /// Is a newer Bip out? The release asks GitHub, once a day at most: the number of the latest version, nothing about
 /// you or your sessions. Bip only says so (a line in his menu, a word once per version): downloading is your click.
-/// Off from his menu (Settings › Check for updates). Botsitter Debug, or a copy built from a branch, never asks.
+/// Off from his settings (General › Check for updates). Botsitter Debug, or a copy built from a branch, never asks.
 final class Updates {
     static let shared = Updates()
     /// Always these addresses: none is ever taken from an answer.

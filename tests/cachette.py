@@ -1,5 +1,6 @@
 """Quand Bip gêne : il se cache, ses bulles en arc autour de lui ; pendant une vidéo en plein écran, il disparaît."""
 from lib import *
+import urllib.request
 
 home(); bip = Bip(); X0, Y0, X1, Y1 = bip.settled(); info = lambda: bip('bot')
 for i in range(3): hook(i, 'UserPromptSubmit', prompt='a')
@@ -57,7 +58,7 @@ story('coups d’œil'); hide('bas-droite', 'droite'); bip('follow', 3); ins, ou
 check('un toutes les 3 à 6 s, sans s’espacer', len(ins) >= 5 and all(2.7 <= x <= 6.6 for x in ins), ins); check('chacun dure 1,3 à 2,4 s', all(1.1 <= x <= 2.8 for x in outs), outs)
 check('les bulles suivent chacun', max(gaps(T)) <= 1.5, f'{max(gaps(T)):.1f} pt'); bip('full', 'com.essai'); outs = peeks(20)[1]; check('dans une app en plein écran aussi', len(outs) >= 2, outs); bip('full', 0)
 story('souris sur une bulle'); bip('hover', sid(1)); time.sleep(1.2); bip('hover', sid(1)); bip('follow', .6); T = bip('follow', 9); check('rien ne bouge sous la souris', moved(T) < .5, f'{moved(T):.1f} pt en 9 s')
-bip.far(); ins, outs, T = peeks(12); check('la souris partie, les coups d’œil reprennent', bool(ins or outs))
+bip.far(); ins, outs, T = peeks(12); check('la souris partie, les coups d’œil reprennent', bool(ins or outs), '' if ins or outs else (T[0]['oeil'], T[-1]['oeil'], info(), json.load(urllib.request.urlopen(f'http://127.0.0.1:{PORT}/state', timeout=5))))
 
 def arrive(x, y, way=(-600, 0)):
     """La souris lancée vers (x, y) : 600 points en 0,15 s."""

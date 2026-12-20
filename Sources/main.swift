@@ -32,6 +32,10 @@ if let i = args.firstIndex(of: "--setup-preview"), i + 1 < args.count {
     SetupAssistant.preview(to: args[i + 1])
     exit(0)
 }
+if let i = args.firstIndex(of: "--settings-preview"), i + 1 < args.count {
+    AppDelegate().previewSettings(to: args[i + 1])
+    exit(0)
+}
 if let i = args.firstIndex(of: "--dmg-background"), i + 1 < args.count {
     DiskImageArt.render(to: args[i + 1])
     exit(0)

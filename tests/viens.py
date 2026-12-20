@@ -43,8 +43,8 @@ r = bip('click', 'allow', sid(1)); check('clic sur « Autoriser »', r == 'ok' a
 check('répondu : il file dans un coin', bool(until(lambda: gap(here(), spot) > 100, 2)) and travel(bip('track', 1.5)) >= 0 and travel(bip('track', .5)) < 1, info()['coin'])
 
 story('autre chose demandé en route'); hook(1, 'SessionEnd', reason='other'); until(lambda: not bip.row(sid(1)), 5)
-den = here(); call(at(.5, .5)); bip('tile', 1); check('« Danse » : de retour dans son coin, il danse', bool(until(lambda: info()['act'] == 'dance' and gap(here(), den) < 2, 3)), info()['act'])
+den = here(); call(at(.5, .5)); bip('pill', 0, 'Danse'); check('« Danse » : de retour dans son coin, il danse', bool(until(lambda: info()['act'] == 'dance' and gap(here(), den) < 2, 3)), info()['act'])
 
-story('il se balade'); bip('item', "Se balade sur l'écran"); p = at(.5, .6); call(p); check('appelé, il vient aussi', under(p))
+story('il se balade'); bip('switch', "Se balade sur l'écran"); p = at(.5, .6); call(p); check('appelé, il vient aussi', under(p))
 spot = here(); r = bip('pet'); check('un clic : caressé sur place', r == 'ok' and travel(bip('track', .8)) < 1 and gap(here(), spot) < 1, r)
 finish(bip)

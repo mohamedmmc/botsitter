@@ -31,9 +31,10 @@ extra = {k.lower() for k in seen[0]} - {'host', 'accept', 'accept-language', 'ac
 check('rien sur toi dans la question', not extra and seen[0]['User-Agent'] == 'Botsitter', extra or seen[0]['User-Agent'])
 
 story('l’option et le signalement')
-check('décochée : la ligne disparaît', bip('item', 'Vérifier les mises à jour') == 'ok' and line(bip) is None)
-check('recochée : elle revient, sans redemander', bip('item', 'Vérifier les mises à jour') == 'ok' and line(bip) is not None and len(seen) == 1)
-bip('opened'); bip('item', 'Signaler un problème…'); o = bip('opened')
+check('décochée : la ligne disparaît', bip('switch', 'Vérifier les mises à jour') == 'ok' and line(bip) is None)
+check('recochée : elle revient, sans redemander', bip('switch', 'Vérifier les mises à jour') == 'ok' and line(bip) is not None and len(seen) == 1)
+check('dans ses réglages aussi', 'Télécharger Botsitter 1.32…' in bip('page', 4)['boutons'])
+bip('opened'); bip('pill', 4, 'Signaler un problème…'); o = bip('opened')
 check('« Signaler un problème » : le formulaire, avec les versions', len(o) == 1 and o[0].startswith('https://github.com/mohamedmmc/botsitter/issues/new?template=bug.yml&bip=1.31') and 'macos=' in o[0], o)
 bip.close()
 

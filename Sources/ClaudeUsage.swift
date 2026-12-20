@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Your plan's usage limits, as Claude Code's own `/usage` tells them.
 ///
@@ -54,6 +54,9 @@ final class ClaudeUsage {
         tell.forEach { $0() }
     }
 
+    /// For off-screen previews: these, without asking anyone.
+    func pretend(_ words: String) { limits = Self.parse(words) }
+
     /// "Current session: 42% used · resets Dec 18, 3pm (Europe/Paris)", "Current week (all models): 41% used · day 3 of 7
     /// · resets Dec 22 at 5pm (Europe/Paris)", "Current week (Opus): …".
     static func parse(_ words: String) -> [Limit] {
@@ -97,4 +100,34 @@ final class ClaudeUsage {
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], o["is_error"] as? Bool != true else { return nil }
         return o["result"] as? String
     }
+}
+
+/// The limits in words and colors, for the menu and the settings window.
+extension ClaudeUsage {
+    static func name(_ l: Limit) -> String {
+        switch l.kind {
+        case .session: return txt.limitSession
+        case .week: return txt.limitWeek
+        case .model(let n): return txt.limitWeek(n)
+        }
+    }
+
+    /// "5 h 42 %", "Semaine 78 %"; a model's own limit has no short form.
+    static func short(_ l: Limit) -> String? {
+        switch l.kind {
+        case .session: return "\(txt.limitSessionShort) \(share(l.percent))"
+        case .week: return "\(txt.limitWeek) \(share(l.percent))"
+        case .model: return nil
+        }
+    }
+
+    static func share(_ percent: Int) -> String {
+        (Double(percent) / 100).formatted(.percent.precision(.fractionLength(0)).locale(ClaudeLink.clockLocale))
+    }
+
+    static func resets(_ l: Limit) -> String? {
+        ClaudeLink.resumeTime([l.resets]).map { txt.limitResets($0.time, day: $0.day) }
+    }
+
+    static func color(_ percent: Int) -> NSColor { percent >= 90 ? .systemRed : percent >= 75 ? .systemOrange : .systemGreen }
 }

@@ -192,8 +192,8 @@ final class SetupLiveBip: NSView {
     private var timer: Timer?
     private var occlusion: NSObjectProtocol?
 
-    init?(frame: NSRect, unit: CGFloat, feetPad: CGFloat) {
-        guard let b = Bip3D() else { return nil }
+    init?(frame: NSRect, unit: CGFloat, feetPad: CGFloat, hero: Hero = .bip) {
+        guard let b = Bip3D(hero) else { return nil }
         bip = b
         self.unit = unit
         self.feetPad = feetPad
@@ -205,7 +205,7 @@ final class SetupLiveBip: NSView {
         layer?.addSublayer(b.layer)
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("Bip")
+        setAccessibilityLabel(hero.name)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 

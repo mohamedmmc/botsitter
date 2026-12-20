@@ -122,7 +122,7 @@ To call him: click his icon in the menu bar, then **Come here**. He runs after y
 <summary><b>Does he send my data anywhere?</b></summary>
 <br>
 
-No. What your Claude sessions tell Bip stays on your Mac. Once a day, he just asks GitHub for the number of the latest version. You can turn that off in his menu › **Settings** › **Check for updates**.
+No. What your Claude sessions tell Bip stays on your Mac. Once a day, he just asks GitHub for the number of the latest version. You can turn that off in his menu › **Settings…** › **General** › **Check for updates**.
 </details>
 
 <details>
@@ -136,7 +136,7 @@ Bip tells you. Click **Download Botsitter…** in his menu, or paste the line fr
 <summary><b>How do I uninstall it?</b></summary>
 <br>
 
-1. Right-click Bip › **Settings**: click **Disconnect from Claude Code** and uncheck **Open at login**.
+1. Right-click Bip › **Settings…**: click **Disconnect from Claude Code** (in **Claude**) and turn off **Open at login** (in **General**).
 2. Click **Quit Botsitter**.
 3. Move **Botsitter** to the Trash, from your Applications folder.
 
@@ -150,7 +150,7 @@ To leave nothing behind, also delete the `~/.bip` folder, run `defaults delete l
 You need Apple silicon (M1 or later) and macOS 13 or later. Botsitter is tested on macOS 26. It should work on older versions, but that hasn't been checked yet: [let us know](https://github.com/mohamedmmc/botsitter/issues/new?template=bug.yml)!
 </details>
 
-**Something wrong?** In Bip's menu › **Settings** › **Report a problem…**, or [here](https://github.com/mohamedmmc/botsitter/issues/new?template=bug.yml).
+**Something wrong?** In Bip's menu › **Settings…** › **General** › **Report a problem…**, or [here](https://github.com/mohamedmmc/botsitter/issues/new?template=bug.yml).
 
 ## 🔧 For the curious
 

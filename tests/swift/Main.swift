@@ -82,7 +82,6 @@ func menuOpened(_ body: () -> Void) -> Int {
 func dump(_ m: NSMenu) -> [[String: Any]] {
     m.items.filter { !$0.isSeparatorItem }.map { i in
         var o: [String: Any] = ["titre": i.title, "on": i.state == .on, "actif": i.isEnabled, "bulle": i.toolTip ?? ""]
-        if #available(macOS 14.0, *) { o["badge"] = i.badge?.stringValue ?? "" }
         if #available(macOS 14.4, *) { o["sous"] = i.subtitle ?? "" }
         if let s = i.submenu { o["menu"] = dump(s) }
         return o
@@ -150,33 +149,60 @@ func run(_ c: [String]) -> Any {
     // MARK: son menu
     case "menu": return dump(delegate.tMenu())
     case "item": return perform(c[1], in: delegate.tMenu()) ? "ok" : "absent"
-    case "tile", "segment":     // une case ou un choix du menu, dans une fenêtre d'essai hors de l'écran
-        let n = Int(c[1])!, tile = c[0] == "tile"
-        let rows = delegate.tMenu().items.compactMap(\.view).filter { tile ? $0 is ActionRowView : $0 is SegmentRowView }
-        guard let row = rows.dropFirst(tile ? 0 : Int(c[2])!).first else { return "absent" }
+    case "tile":                // une case ronde du menu, dans une fenêtre d'essai hors de l'écran
+        guard let row = delegate.tMenu().items.compactMap(\.view).first(where: { $0 is ActionRowView }) else { return "absent" }
         let off = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 320, height: 80), styleMask: .borderless, backing: .buffered, defer: false)
         off.isReleasedWhenClosed = false
         row.enclosingMenuItem?.view = nil
         off.contentView!.addSubview(row)
         off.orderFrontRegardless()
         defer { off.orderOut(nil) }
-        if tile {
-            let t = row.subviews[n], p = t.convert(NSPoint(x: t.bounds.midX, y: t.bounds.midY), to: nil)
-            off.sendEvent(event(.leftMouseDown, p, off)); off.sendEvent(event(.leftMouseUp, p, off))
-            _ = spin(0.1)
+        let t = row.subviews[Int(c[1])!], p = t.convert(NSPoint(x: t.bounds.midX, y: t.bounds.midY), to: nil)
+        off.sendEvent(event(.leftMouseDown, p, off)); off.sendEvent(event(.leftMouseUp, p, off))
+        _ = spin(0.1)
+        return "ok"
+    case "menusize": let m = delegate.tMenu(); return [Double(m.size.width), Double(m.size.height)]
+    // MARK: ses réglages
+    case "page": return SettingsWindow.tOpen(Int(c[1])!, delegate).tInfo
+    case "pageclose": SettingsWindow.shown?.tWindow.performClose(nil); _ = spin(0.2); return SettingsWindow.shown == nil
+    case "escape": SettingsWindow.shown?.tWindow.cancelOperation(nil); _ = spin(0.2); return SettingsWindow.shown == nil
+    case "pages": return SettingsWindow.shown.map { [$0.tInfo] } ?? []     // sans l'ouvrir
+    case "pill":                // un bouton de la page c[1]
+        guard let b = SettingsWindow.tOpen(Int(c[1])!, delegate).tViews.compactMap({ $0 as? SetupPill }).first(where: { $0.title == c[2] }) else { return "absent" }
+        b.performClick(nil)
+        return "ok"
+    case "switch":              // un interrupteur, sur la page où il est
+        for n in 0..<SettingsWindow.Page.allCases.count {
+            guard let s = SettingsWindow.tOpen(n, delegate).tRows.first(where: { $0.title == c[1] })?.control as? SettingsSwitch else { continue }
+            guard s.isEnabled else { return "grisé" }
+            s.performClick(nil)
+            _ = spin(0.35)      // la page se refait une fois l'interrupteur arrivé
             return "ok"
         }
-        guard let s = row.subviews.compactMap({ $0 as? NSSegmentedControl }).first else { return "pas de choix" }
+        return "absent"
+    case "language":            // Automatique, English, Français
+        let s = SettingsWindow.tOpen(4, delegate).tRows[0].control as! NSSegmentedControl
+        s.selectedSegment = Int(c[1])!
+        _ = s.sendAction(s.action, to: s.target)
+        return "ok"
+    case "spot":                // un coin de son écran en petit
+        SettingsWindow.tOpen(1, delegate).tCorners[Int(c[1])!].performClick(nil)
+        return "ok"
+    case "segment":             // le choix c[1] de la rangée c[2] : personnage, taille, style
+        let w = SettingsWindow.tOpen(0, delegate), n = Int(c[1])!
+        if c[2] == "0" { w.tHeroes[n].performClick(nil); return "ok" }
+        let s = w.tRows[Int(c[2])! - 1].control as! NSSegmentedControl
         guard s.isEnabled else { return "grisé" }
         s.selectedSegment = n
         _ = s.sendAction(s.action, to: s.target)
         return "ok"
-    case "choices":             // les rangées de choix du menu : ce qu'elles proposent, et ce qui est choisi
-        return delegate.tMenu().items.compactMap { $0.view as? SegmentRowView }.map { row -> [String: Any] in
-            let s = row.subviews.compactMap { $0 as? NSSegmentedControl }.first!
-            return ["choix": (0..<s.segmentCount).map { s.label(forSegment: $0) ?? "" }, "pris": s.selectedSegment,
-                    "actif": s.isEnabled, "bulle": row.toolTip ?? ""]
-        }
+    case "choices":             // ce que ces rangées proposent, et ce qui est choisi
+        let w = SettingsWindow.tOpen(0, delegate), h = w.tHeroes
+        return [["choix": h.map { $0.accessibilityLabel() ?? "" }, "pris": h.firstIndex { $0.selected } ?? -1, "actif": true, "bulle": ""] as [String: Any]]
+            + w.tRows.map { r in
+                let s = r.control as! NSSegmentedControl
+                return ["choix": (0..<s.segmentCount).map { s.label(forSegment: $0) ?? "" }, "pris": s.selectedSegment, "actif": s.isEnabled, "bulle": r.tNote]
+            }
     case "voice": return bot.tVoice
     case "saved": return TestDefaults.shared.string(forKey: c[1]) ?? ""
     case "menulive":            // le vrai menu, laissé ouvert : ses lignes à l'ouverture, puis après c[1] secondes

@@ -74,16 +74,12 @@ protocol Texts {
     func limitWeek(_ model: String) -> String
     func limitResets(_ time: String, day: String?) -> String
     var limitHint: String { get }
-    var limitsSignedOut: String { get }      // Settings: Claude Code has none to tell, and why
     var limitsSignedOutHint: String { get }
     func cost(_ amount: String) -> String    // and what Claude Code says it cost, "$12.58"
-    var appearance: String { get }
     var size: String { get }
     var sizes: [String] { get }              // small, medium, large, huge
-    var character: String { get }
     var style: String { get }
     func styleHint(_ name: String) -> String // tooltip of the style when it can't be chosen: the others are only in 3D
-    var behavior: String { get }
     var wander: String { get }
     var onTop: String { get }
     var dodge: String { get }
@@ -92,12 +88,22 @@ protocol Texts {
     var quietInFocus: String { get }
     var focusNotAllowed: String { get }
     var permissions: String { get }
-    var allowScreen: String { get }
-    var allowSwipes: String { get }
     var settings: String { get }
     var language: String { get }
-    func automatic(_ language: String) -> String
     var launchAtLogin: String { get }
+    var settingsPages: [String] { get }          // his settings window's pages: character, place, alerts, Claude, general
+    var corners: [String] { get }          // top left, top right, bottom left, bottom right
+    var mapHint: String { get }          // under his screen in small
+    var mapRoaming: String { get }          // the same while he roams
+    var dodgeBlind: String { get }          // under that switch, without the permission it needs
+    var onTopNote: String { get }
+    var wanderNote: String { get }
+    var soundNote: String { get }
+    var quietNote: String { get }
+    var talksNote: String { get }
+    var automaticShort: String { get }          // language: the one macOS asks for
+    var limitSessionShort: String { get }          // menu: the 5-hour limit, on one line with the week
+    func askHim(_ name: String) -> String    // above Dance, Code, Talk
     func newBip(_ version: String) -> String         // menu: a newer Bip can be downloaded
     func newBipHint(_ current: String) -> String
     var checkUpdates: String { get }
@@ -109,6 +115,7 @@ protocol Texts {
 
     // MARK: Status (menu header, menu bar tooltip)
     func portBusy(_ port: UInt16) -> String
+    var portBusyNote: String { get }         // what to do about it
     var noSession: String { get }
     func sessions(_ n: Int) -> String        // "2 Claude sessions"
     func workingSessions(_ working: Int, of total: Int) -> String   // after "Claude is working": "3 sessions", "1 of 3 sessions"

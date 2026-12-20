@@ -2,7 +2,7 @@ import AppKit
 import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private var bot: Bot!
+    private(set) var bot: Bot!
     private var link: ClaudeLink!
     private var installer: SetupAssistant?
     private var statusItem: NSStatusItem!
@@ -174,8 +174,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         m.removeAllItems()
         m.autoenablesItems = false
         @discardableResult
-        func add(_ title: String, _ action: Selector, symbol: String? = nil, key: String = "", to menu: NSMenu? = nil) -> NSMenuItem {
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        func add(_ title: String, _ action: Selector, symbol: String? = nil, to menu: NSMenu? = nil) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
             if let symbol { item.image = MenuKit.symbol(symbol) }
             (menu ?? m).addItem(item)
@@ -183,21 +183,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         // Read once per opening: is Bip's hook in ~/.claude/settings.json (a few KB, nothing runs meanwhile)?
-        let hook = ClaudeHook.app.state
-        showBadge(hook)
-        let hooked = hook.hooked
-        let connected = hooked || link?.isAlive == true || link?.sessions.isEmpty == false
-        let status = statusLine(connected: connected, hook: hook)
+        let hook = hookState
+        let connected = claudeConnected(hook)
+        let status = claudeStatus(hook)
         m.addItem(MenuKit.item(MenuHeaderView(status: status.text, color: status.color, hint: status.hint)))
         let asleep = bot.napping
         m.addItem(MenuKit.item(ActionRowView([
             .init(title: txt.comeHere, symbol: "location.fill") { [weak self] in self?.bot.comeHere() },
-            .init(title: txt.dance, symbol: "music.note") { [weak self] in self?.bot.dance() },
-            .init(title: txt.code, symbol: "laptopcomputer") { [weak self] in self?.bot.code() },
             .init(title: asleep ? txt.wakeUp : txt.nap, symbol: asleep ? "sun.max.fill" : "moon.zzz.fill") { [weak self] in
                 self?.bot.toggleSleep()
             },
-            .init(title: txt.talk, symbol: "bubble.left.fill") { [weak self] in self?.bot.saySomething() },
         ])))
         m.addItem(.separator())
 
@@ -224,113 +219,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(.separator())
         }
 
-        let talks = NSMenuItem(title: txt.talks(bot.hero.name), action: #selector(toggleBubbles), keyEquivalent: "")
-        talks.target = self
-        talks.image = MenuKit.symbol("text.bubble")
-        m.addItem(MenuKit.header(txt.appearance))
-        let styles: [Bot.Style] = [.threeD, .pixel]
-        let styleRow = SegmentRowView(label: txt.style, options: ["3D", "Pixel"],
-                                      selected: styles.firstIndex(of: bot.style) ?? 0) { [weak self] i in self?.setStyle(styles[i]) }
-        // The Pixel style is for Bip only: with another character, the row shows 3D and can't be changed.
-        func showStyle() {
-            styleRow.select(styles.firstIndex(of: bot.style) ?? 0, enabled: bot.hero == .bip,
-                            hint: bot.hero == .bip ? nil : txt.styleHint(bot.hero.name))
-        }
-        showStyle()
-        m.addItem(MenuKit.item(SegmentRowView(label: txt.character, options: Hero.allCases.map(\.name),
-                                              selected: Hero.allCases.firstIndex(of: bot.hero) ?? 0) { [weak self] i in
-            self?.setHero(Hero.allCases[i])
-            showStyle()
-            talks.title = txt.talks(Hero.allCases[i].name)
-        }))
-        let units = [5.0, 8.0, 11.0, 16.0]
-        m.addItem(MenuKit.item(SegmentRowView(label: txt.size, options: txt.sizes,
-                                              selected: units.firstIndex { abs(Double(bot.unit) - $0) < 0.1 } ?? -1) { [weak self] i in
-            self?.setSize(units[i])
-        }))
-        m.addItem(MenuKit.item(styleRow))
-        m.addItem(.separator())
-
-        m.addItem(MenuKit.header(txt.behavior))
-        add(txt.wander, #selector(toggleWander), symbol: "figure.walk").state = bot.wander ? .on : .off
-        add(txt.onTop, #selector(toggleTop), symbol: "macwindow.on.rectangle").state = bot.onTop ? .on : .off
-        if ContentWatch.supported {
-            add(txt.dodge, #selector(toggleDodge), symbol: "eye").state = bot.dodgeEnabled ? .on : .off
-        }
-        talks.state = bot.bubblesEnabled ? .on : .off
-        m.addItem(talks)
-        add(txt.sound, #selector(toggleSound), symbol: "bell").state = bot.soundEnabled ? .on : .off
-        if bot.soundEnabled {
-            add(txt.quietInFocus, #selector(toggleQuietInFocus), symbol: "moon").state = bot.quietInFocus ? .on : .off
-        }
-        m.addItem(.separator())
-
         // Missing permissions: listed apart, in orange, so they are easy to spot.
         let needsScreen = ContentWatch.supported && bot.dodgeEnabled && !ContentWatch.allowed
         if needsScreen || !SwipeTracker.allowed {
             m.addItem(MenuKit.header(txt.permissions))
             let warn = MenuKit.symbol("exclamationmark.triangle.fill", color: .systemOrange)
-            if needsScreen { add(txt.allowScreen, #selector(openScreenRecording)).image = warn }
-            if !SwipeTracker.allowed { add(txt.allowSwipes, #selector(openInputMonitoring)).image = warn }
+            // Short, for a narrow menu: which switch it is, under the pointer.
+            func allow(_ title: String, _ pane: String, _ open: Selector) {
+                let item = add(title + "…", open)
+                item.image = warn
+                item.toolTip = "\(txt.allowButton) \(Variant.name) : \(pane)"
+            }
+            if needsScreen { allow(txt.setupScreenTitle, txt.setupPaneScreen, #selector(openScreenRecording)) }
+            if !SwipeTracker.allowed { allow(txt.setupSwipesTitle, txt.setupPaneSwipes, #selector(openInputMonitoring)) }
             m.addItem(.separator())
         }
 
-        let settings = NSMenu()
-        settings.autoenablesItems = false
-        let langItem = NSMenuItem(title: txt.language, action: nil, keyEquivalent: "")
-        langItem.image = MenuKit.symbol("globe")
-        let langs = NSMenu()
-        let auto = add(txt.automatic(Language.system.name), #selector(setLanguage(_:)), to: langs)
-        auto.state = Language.choice == nil ? .on : .off
-        langs.addItem(.separator())
-        for l in Language.allCases {
-            let item = add(l.name, #selector(setLanguage(_:)), to: langs)
-            item.representedObject = l.rawValue
-            item.state = Language.choice == l ? .on : .off
-        }
-        langItem.submenu = langs
-        settings.addItem(langItem)
-        add(txt.launchAtLogin, #selector(toggleLogin), symbol: "power", to: settings).state =
-            SMAppService.mainApp.status == .enabled ? .on : .off
-        if Updates.supported {
-            let item = add(txt.checkUpdates, #selector(toggleUpdates), symbol: "arrow.down.circle", to: settings)
-            item.state = Updates.shared.enabled ? .on : .off
-            item.toolTip = txt.checkUpdatesHint
-        }
-        if hooked {
-            settings.addItem(.separator())
-            // An event Bip leaves out, since a Claude Code too old for it would warn about it at each start.
-            if let old = hook.tooOld {
-                let item = NSMenuItem(title: txt.claudeTooOld(old.found.number, old.found.place), action: nil, keyEquivalent: "")
-                item.isEnabled = false
-                item.image = MenuKit.symbol("info.circle")
-                item.toolTip = txt.claudeTooOldHint(old.event, needed: old.needed.map(String.init).joined(separator: "."))
-                settings.addItem(item)
-            }
-            if ClaudeUsage.shared.signedOut {
-                let item = NSMenuItem(title: txt.limitsSignedOut, action: nil, keyEquivalent: "")
-                item.isEnabled = false
-                item.image = MenuKit.symbol("info.circle")
-                item.toolTip = txt.limitsSignedOutHint
-                settings.addItem(item)
-            }
-            add(txt.disconnectClaude, #selector(disconnectClaude), symbol: "bolt.slash", to: settings).toolTip = txt.disconnectClaudeHint
-        }
-        settings.addItem(.separator())
-        add(txt.reportBug, #selector(reportBug), symbol: "ladybug", to: settings).toolTip = txt.reportBugHint
-        let settingsItem = NSMenuItem(title: txt.settings, action: nil, keyEquivalent: "")
-        settingsItem.image = MenuKit.symbol("gearshape")
-        settingsItem.submenu = settings
-        m.addItem(settingsItem)
-        m.addItem(.separator())
-        add(txt.quit, #selector(quit), symbol: "xmark.circle", key: "q")
+        // No ⌘, nor ⌘Q beside them: they would only work with the menu open, and their column takes 27 pt from the names.
+        add(txt.settings + "…", #selector(openSettings), symbol: "gearshape")
+        add(txt.quit, #selector(quit), symbol: "xmark.circle")
+    }
+
+    /// How Bip is plugged into Claude Code, read again from ~/.claude/settings.json (a few KB, nothing runs meanwhile).
+    var hookState: ClaudeHook.State {
+        let s = ClaudeHook.app.state
+        if statusItem != nil { showBadge(s) }        // none in an off-screen preview
+        return s
+    }
+
+    /// He can hear Claude Code at all: his port is his.
+    var listening: Bool { link?.server.isListening ?? true }
+
+    /// You have just unplugged him: what he heard before doesn't make him plugged in.
+    private var unplugged = false
+
+    /// Plugged in, or hearing a session all the same (plugged in by hand, in another folder than ~/.claude).
+    func claudeConnected(_ hook: ClaudeHook.State) -> Bool {
+        hook.hooked || (!unplugged && (link?.isAlive == true || link?.sessions.isEmpty == false))
     }
 
     /// One line on Claude for the menu header, and its color.
-    private func statusLine(connected: Bool, hook: ClaudeHook.State) -> (text: String, color: NSColor, hint: String?) {
-        guard let link, link.server.isListening else { return (txt.portBusy(EventServer.port), .systemRed, nil) }
-        guard connected else { return (txt.claudeNotConnected, .systemOrange, txt.nothingHeardHint) }
+    func claudeStatus(_ hook: ClaudeHook.State) -> (text: String, color: NSColor, hint: String?) {
+        guard listening else { return (txt.portBusy(EventServer.port), .systemRed, nil) }
+        guard claudeConnected(hook) else { return (txt.claudeNotConnected, .systemOrange, txt.nothingHeardHint) }
         if hook.hooked, hook.hooksDisabled { return (txt.hooksDisabled, .systemOrange, txt.hooksDisabledHint) }
+        guard let link else { return (txt.noSession, .tertiaryLabelColor, nil) }
         let n = link.sessions.count
         switch link.overall {
         case .waiting: return (txt.claudeNeedsYou, .systemRed, nil)
@@ -362,23 +295,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             let names = ClaudeLink.names(s)
             let line = ClaudeLink.line(s)
-            var detail = [names.subtitle, line].filter { !$0.isEmpty }.joined(separator: " · ")
-            if detail.count > 64 { detail = String(detail.prefix(63)) + "…" }
-            let item = NSMenuItem(title: names.title, action: #selector(openSession(_:)), keyEquivalent: "")
+            let use = s.transcript.flatMap(ClaudeLink.usage)
+            let full = [names.subtitle, line].filter { !$0.isEmpty }.joined(separator: " · ")
+            let doing = line.isEmpty ? names.subtitle : line, tokens = use.map { ClaudeLink.short(tokens: $0.context) } ?? ""
+            let detail = doing.isEmpty ? tokens : MenuKit.fit(doing, .menuFont(ofSize: 11), tail: tokens.isEmpty ? "" : " · " + tokens)
+            let title = MenuKit.fit(names.title, .menuFont(ofSize: 0))
+            let item = NSMenuItem(title: title, action: #selector(openSession(_:)), keyEquivalent: "")
             if #available(macOS 14.4, *) {
                 item.subtitle = detail.isEmpty ? nil : detail
             } else if !line.isEmpty {
-                item.title = "\(names.title) — \(line.count > 40 ? String(line.prefix(39)) + "…" : line)"
+                item.title = MenuKit.fit("\(names.title) — \(line)", .menuFont(ofSize: 0))
             }
             item.image = MenuKit.dot(color)
             item.target = self
             item.representedObject = s.id
-            item.toolTip = txt.openSession
-            if let use = s.transcript.flatMap(ClaudeLink.usage) {
-                if #available(macOS 14.0, *) { item.badge = NSMenuItemBadge(string: ClaudeLink.short(tokens: use.context)) }
+            // In full under the pointer: the menu is too narrow for a long name.
+            let said = [title == names.title ? nil : names.title, full == doing && detail.hasPrefix(doing) || full.isEmpty ? nil : full].compactMap { $0 }
+            item.toolTip = (said + [txt.openSession]).joined(separator: "\n")
+            if let use {
                 let words = [txt.context(use.context.formatted(.number.locale(ClaudeLink.clockLocale))),
                              use.cost.map { txt.cost($0.formatted(.currency(code: "USD").locale(ClaudeLink.clockLocale))) }]
-                item.toolTip = (words.compactMap { $0 } + [txt.openSession]).joined(separator: "\n")
+                item.toolTip = (said + words.compactMap { $0 } + [txt.openSession]).joined(separator: "\n")
             }
             m.addItem(item)
         }
@@ -399,30 +336,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.representedObject = ClaudeUsage.shared
             m.insertItem(item, at: m.index(of: here))
         }
-        put(MenuKit.header(txt.usageLimits))
-        for l in limits.prefix(4) {
-            let name: String
-            switch l.kind {
-            case .session: name = txt.limitSession
-            case .week: name = txt.limitWeek
-            case .model(let n): name = txt.limitWeek(n)
-            }
-            let share = (Double(l.percent) / 100).formatted(.percent.precision(.fractionLength(0)).locale(ClaudeLink.clockLocale))
-            let item = NSMenuItem(title: name, action: #selector(openUsage), keyEquivalent: "")
-            if #available(macOS 14.0, *) { item.badge = NSMenuItemBadge(string: share) } else { item.title = "\(name) · \(share)" }
-            if #available(macOS 14.4, *), let r = ClaudeLink.resumeTime([l.resets]) { item.subtitle = txt.limitResets(r.time, day: r.day) }
-            item.image = MenuKit.dot(l.percent >= 90 ? .systemRed : l.percent >= 75 ? .systemOrange : .systemGreen)
-            item.target = self
-            item.toolTip = txt.limitHint
-            put(item)
-        }
+        // One line for all: the two that matter, what is the fullest under them, and the rest under the pointer.
+        let fullest = limits.max { $0.percent < $1.percent }!
+        let item = NSMenuItem(title: limits.compactMap(ClaudeUsage.short).joined(separator: " · "), action: #selector(openUsage), keyEquivalent: "")
+        if case .model = fullest.kind, fullest.percent >= 75 {
+            subtitle("\(ClaudeUsage.name(fullest)) \(ClaudeUsage.share(fullest.percent))")
+        } else if let r = ClaudeUsage.resets(fullest) { subtitle(r) }
+        func subtitle(_ s: String) { if #available(macOS 14.4, *) { item.subtitle = MenuKit.fit(s, .menuFont(ofSize: 11)) } }
+        item.image = MenuKit.dot(ClaudeUsage.color(fullest.percent))
+        item.target = self
+        item.toolTip = ([txt.usageLimits] + limits.map { l in
+            "\(ClaudeUsage.name(l)) : \(ClaudeUsage.share(l.percent))" + (ClaudeUsage.resets(l).map { " (\($0))" } ?? "")
+        } + [txt.limitHint]).joined(separator: "\n")
+        put(item)
         put(.separator())
     }
 
-    @objc private func openNewBip() { NSWorkspace.shared.open(Updates.page) }
-    @objc private func reportBug() { NSWorkspace.shared.open(Updates.report) }
-    @objc private func toggleUpdates() {
-        Updates.shared.enabled.toggle()
+    /// `Botsitter --settings-preview <dir>` (see `SettingsWindow.preview`).
+    func previewSettings(to dir: String) {
+        bot = Bot(unit: 8)
+        bot.setStyle(.threeD)
+        SettingsWindow.preview(to: dir, for: self)
+    }
+
+    @objc private func openSettings() { SettingsWindow.show(for: self) }
+    @objc func openNewBip() { NSWorkspace.shared.open(Updates.page) }
+    func reportBug() { NSWorkspace.shared.open(Updates.report) }
+    func setChecksUpdates(_ on: Bool) {
+        Updates.shared.enabled = on
         Updates.shared.check()
     }
 
@@ -430,9 +371,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Copies the hook to ~/.bip and adds Bip's entries to ~/.claude/settings.json (backed up first).
     /// Sessions started from now on talk to him; those already open keep their hooks until restarted.
-    @objc private func connectClaude() {
+    @objc func connectClaude() {
         do {
             try ClaudeHook.app.install()
+            unplugged = false
             bot.tell(txt.connectedToClaude, 6)
             showBadge(ClaudeHook.app.state)
         } catch {
@@ -441,7 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// A connection made by an older Bip: the same install, which adds only the missing events and the current script.
-    @objc private func updateClaude() {
+    @objc func updateClaude() {
         do {
             try ClaudeHook.app.install()
             bot.tell(txt.claudeUpdated, 6)
@@ -452,9 +394,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Takes only Bip's entries out of ~/.claude/settings.json (backed up first).
-    @objc private func disconnectClaude() {
+    func disconnectClaude() {
         do {
             try ClaudeHook.app.uninstall()
+            unplugged = true
             bot.tell(txt.disconnectedFromClaude, 5)
             showBadge(ClaudeHook.app.state)
         } catch {
@@ -487,25 +430,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         link.open(sessionID: id)
     }
 
-    /// Turned on, Bip asks macOS for the Focus status (its dialog, once): refused, the option stays off.
-    @objc private func toggleQuietInFocus() {
-        guard !bot.quietInFocus else {
-            bot.quietInFocus = false
-            defaults.set(false, forKey: "quietInFocus")
-            return
+    // MARK: What the settings window sets
+
+    /// Turned on, Bip asks macOS for the Focus status (its dialog, once): refused, the option stays off. `done` after that.
+    func setQuietInFocus(_ on: Bool, _ done: @escaping () -> Void) {
+        func keep(_ v: Bool) {
+            bot.quietInFocus = v
+            defaults.set(v, forKey: "quietInFocus")
         }
+        guard on else { keep(false); return done() }
         Focus.ask { [weak self] ok in
-            guard let self else { return }
-            self.bot.quietInFocus = ok
-            self.defaults.set(ok, forKey: "quietInFocus")
-            if !ok { _ = self.bot.tell(txt.focusNotAllowed, 5) }
+            keep(ok)
+            if !ok { _ = self?.bot.tell(txt.focusNotAllowed, 5) }
+            done()
         }
     }
 
-    @objc private func toggleSound() {
-        let v = !bot.soundEnabled
-        defaults.set(v, forKey: "sound")
-        bot.soundEnabled = v
+    func setSound(_ on: Bool) {
+        defaults.set(on, forKey: "sound")
+        bot.soundEnabled = on
     }
 
     @objc private func screensChanged() {
@@ -514,53 +457,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Takes effect at once: the menu is rebuilt each time it opens, the bubbles now.
-    @objc private func setLanguage(_ sender: NSMenuItem) {
-        Language.choice = (sender.representedObject as? String).flatMap(Language.init(rawValue:))
+    func setLanguage(_ l: Language?) {
+        Language.choice = l
         link.onChange?()                        // the sessions' lines, in the new language
         BubbleStack.shown?.relocalize()         // and Bip's words on the bubbles
     }
 
-    @objc private func toggleWander() {
-        bot.wander.toggle()
-        defaults.set(bot.wander, forKey: "wander")
+    func setWander(_ on: Bool) {
+        bot.wander = on
+        defaults.set(on, forKey: "wander")
     }
 
-    private func setHero(_ h: Hero) {
+    func setHero(_ h: Hero) {
         defaults.set(h.rawValue, forKey: "hero")
         bot.setHero(h, hello: true)
     }
 
-    private func setStyle(_ st: Bot.Style) {
+    func setStyle(_ st: Bot.Style) {
         bot.setStyle(st)
         defaults.set(st.rawValue, forKey: "style")
     }
 
-    private func setSize(_ u: Double) {
+    func setSize(_ u: Double) {
         defaults.set(u, forKey: "unit")
         bot.setUnit(CGFloat(u))
     }
 
-    @objc private func toggleDodge() {
-        bot.dodgeEnabled.toggle()
-        defaults.set(bot.dodgeEnabled, forKey: "dodge")
+    func setDodge(_ on: Bool) {
+        bot.dodgeEnabled = on
+        defaults.set(on, forKey: "dodge")
     }
 
     /// Settings › Privacy & Security › Screen & System Audio Recording (Bip looks at what lies under him).
-    @objc private func openScreenRecording() {
+    @objc func openScreenRecording() {
         ContentWatch.request()
         NSWorkspace.shared.open(ContentWatch.settingsURL)
     }
 
-    @objc private func toggleTop() {
-        let v = !bot.onTop
-        defaults.set(v, forKey: "onTop")
-        bot.setOnTop(v)
+    func setOnTop(_ on: Bool) {
+        defaults.set(on, forKey: "onTop")
+        bot.setOnTop(on)
     }
 
-    @objc private func toggleBubbles() {
-        let v = !bot.bubblesEnabled
-        defaults.set(v, forKey: "bubbles")
-        bot.bubblesEnabled = v
+    func setTalks(_ on: Bool) {
+        defaults.set(on, forKey: "bubbles")
+        bot.bubblesEnabled = on
     }
 
     /// Until version 1.33 the app was « Bip.app », and macOS could go on looking for that one at login: asked again, once.
@@ -571,10 +512,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if service.status == .enabled { try? service.unregister(); try? service.register() }
     }
 
-    @objc private func toggleLogin() {
-        let service = SMAppService.mainApp
+    var opensAtLogin: Bool { SMAppService.mainApp.status == .enabled }
+
+    func setOpensAtLogin(_ on: Bool) {
         do {
-            if service.status == .enabled { try service.unregister() } else { try service.register() }
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {
             let alert = NSAlert()
             alert.messageText = txt.loginError
@@ -585,7 +527,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Settings › Privacy & Security › Input Monitoring, where Bip is listed once he has asked.
-    @objc private func openInputMonitoring() { NSWorkspace.shared.open(SwipeTracker.settingsURL) }
+    @objc func openInputMonitoring() { NSWorkspace.shared.open(SwipeTracker.settingsURL) }
 
     @objc private func quit() { NSApp.terminate(nil) }
 }

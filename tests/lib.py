@@ -75,6 +75,9 @@ class Bip:
         def flat(m): return [x for i in m for x in [i] + flat(i.get('menu', []))]
         return flat(self('menu'))
     def item(self, start): return next((i for i in self.items() if i['titre'].startswith(start)), None)
+    def switch(self, title):
+        """Cet interrupteur de ses réglages : {on, actif}, ou None."""
+        return next((s[title] for s in (self('page', n)['interrupteurs'] for n in range(5)) if title in s), None)
     def settled(self):
         """Son bonjour fini : les bords de l'écran (x0, y0, x1, y1)."""
         return until(lambda: (lambda b: b if b['act'] != 'wave' else None)(self('bot')), 12)['bornes']

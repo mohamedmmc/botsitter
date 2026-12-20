@@ -186,6 +186,8 @@ final class Bip3D {
     private let laptopPivot = SCNNode(), laptop = SCNNode()
     private let blob = SCNNode()
     let keyNode = SCNNode()
+    /// His two shadows on the ground.
+    var groundNodes: [SCNNode] { [floorNode, blob] }
     // The key light's shadow on the ground, projected by hand: one mesh, rewritten when Bip moves.
     private var shadowCasters: [(node: SCNNode, half: SIMD3<Float>)] = []
     private var shadowBuffer: MTLBuffer?

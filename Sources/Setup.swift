@@ -836,7 +836,7 @@ extension SetupAssistant {
                 write(card, appearance, "\(lang.rawValue)-\(name)-carte.png")
             }
         }
-        Language.preview(Language.current)
+        Language.preview(nil)
     }
 }
 

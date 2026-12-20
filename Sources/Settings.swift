@@ -704,6 +704,6 @@ extension SettingsWindow {
                 }
             }
         }
-        Language.preview(Language.current)
+        Language.preview(nil)
     }
 }

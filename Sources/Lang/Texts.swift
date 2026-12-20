@@ -38,10 +38,15 @@ enum Language: String, CaseIterable {
         }
     }
 
-    static var current: Language { choice ?? system }
+    static var current: Language { previewed ?? choice ?? system }
+    private static var previewed: Language?
 
     /// For off-screen previews: speak this language now, without saving it as the user's pick.
-    static func preview(_ l: Language) { txt = l.texts }
+    /// Dates and numbers follow. Nil: back to theirs.
+    static func preview(_ l: Language?) {
+        previewed = l
+        txt = current.texts
+    }
 }
 
 /// What Bip says and shows right now, in the chosen language.

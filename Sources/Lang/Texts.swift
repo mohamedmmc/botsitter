@@ -111,6 +111,11 @@ protocol Texts {
     var wanderNote: String { get }
     var soundNote: String { get }
     var quietNote: String { get }
+    var limitAlert: String { get }
+    var limitAlertNote: String { get }
+    func limitNear(_ name: String, _ share: String) -> String
+    func limitReached(_ name: String) -> String
+    func limitBack(_ time: String?, day: String?) -> String
     var talksNote: String { get }
     var automaticShort: String { get }          // language: the one macOS asks for
     var limitSessionShort: String { get }          // menu: the 5-hour limit, on one line with the week

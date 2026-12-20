@@ -41,12 +41,13 @@ def film(seconds=1):
 def yes(i, p): bip('hover', sid(i)); bip.ready(sid(i)); bip('click', 'allow', sid(i)); p.stdout.read(); leave()
 N = lambda: bip('notch'); dots = lambda: N()['points']
 story('fermée'); bip.far(); n = N(); seen = [e.split(' · ')[2] for e in (knock(), N()['equipe'])[1]]; leave()
-check('un point par session, dans l’ordre de l’équipe', len(n['points']) == 4 and n['points'] == seen, [n['points'], seen]); check('à peine plus large', 44 < n['oreille_pt'] <= 52, n['oreille_pt'])
+check('un point par session, dans l’ordre de l’équipe', len(n['points']) == 4 and n['points'] == seen, [n['points'], seen]); check('à peine plus large', 44 < n['oreille_pt'] <= 58, n['oreille_pt'])
 hook(3, 'UserPromptSubmit', prompt='a'); check('il change avec elle', until(lambda: dots().count('work') == 3, 3), dots()); hook(3, 'Stop'); check('et de nouveau', until(lambda: dots().count('work') == 2, 3), dots())
 
 story('sans te couper'); bip('tape', 3); t0 = time.time(); p = ask(1); check('tu tapes : elle attend, son point au rouge', bool(until(lambda: 'wait' in dots(), 3)) and (time.sleep(1) or not T()['ouverte']) and N()['attend_une_pause'], N())
 check('à ta première pause, elle s’ouvre', bool(until(lambda: T()['ouverte'], 5)) and 4 < time.time() - t0 < 6, f'{time.time() - t0:.1f} s'); bip('tape', 2); time.sleep(1); check('ouverte, elle ne se referme pas quand tu tapes', T()['ouverte']); yes(1, p); check('répondu : fermée, plus de rouge', until(lambda: 'wait' not in dots(), 3), dots())
-bip('tape', 60); t0 = time.time(); p = ask(1); check('sans pause : dix secondes, pas plus', bool(until(lambda: T()['ouverte'], 14)) and 9 < time.time() - t0 < 12, f'{time.time() - t0:.1f} s'); bip('tape', -1e6); yes(1, p)
+hook(3, 'UserPromptSubmit', prompt='a'); hook(3, 'Stop'); check('une autre vient de finir : ses bulles sortent', bool(until(lambda: N()['bulles'], 3))); bip('tape', 60); t0 = time.time(); p = ask(1); check('mais pas la carte qui attend', bool(until(lambda: N()['attend_une_pause'] and not N()['bulles'], 1)) and not any(N()['bulles'] for _ in range(20)), N()['bulles'])
+check('sans pause : dix secondes, pas plus', bool(until(lambda: T()['ouverte'], 14)) and 9 < time.time() - t0 < 12, f'{time.time() - t0:.1f} s'); bip('tape', -1e6); yes(1, p)
 bip('devant', 1); p = ask(2); until(lambda: 'wait' in dots(), 3); time.sleep(2); check('la session est déjà sous tes yeux : elle reste fermée', not T()['ouverte'] and N()['attend_une_pause']); check('la souris l’ouvre tout de suite', bool(knock())); check('et elle se referme derrière elle', leave())
 bip('devant', 0); check('tu vas dans une autre app : elle s’ouvre', bool(until(lambda: T()['ouverte'], 2))); yes(2, p)
 

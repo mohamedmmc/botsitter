@@ -570,6 +570,7 @@ final class Bot: NSObject {
         notch?.side = stand.side
         inNotch = livesInNotch && notch != nil
         lookBeside(after: 0.5)
+        ClaudeUsage.shared.onRead = { [weak self] in self?.hearLimits() }
         mouse = NSEvent.mouseLocation
         lastMouseMove = now
         lastTick = now
@@ -1361,6 +1362,7 @@ final class Bot: NSObject {
         relayout()
         updateLevel()
         lookBeside(after: 0.5)
+        hearLimits()
     }
 
     /// Let go near it, or sent there: he hops in, getting smaller on the way. False where there is none.
@@ -1437,11 +1439,61 @@ final class Bot: NSObject {
         pos = n.feet(standing ?? build, out: stand.who == .nobody ? 0 : out)
     }
 
+    // The limits of your plan, told before they stop Claude (see `LimitNews`): under the notch, then a ring in his ear.
+    var limitAlerts = UserDefaults.standard.object(forKey: "limitAlerts") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(limitAlerts, forKey: "limitAlerts")
+            limitsAt = 0
+            if limitAlerts { hearLimits() } else { toTell = [] }
+        }
+    }
+    private let tongue = NotchTongue()
+    private var limitNews = LimitNews.saved { didSet { if limitNews != oldValue { limitNews.save() } } }
+    private var toTell: [ClaudeUsage.Limit] = [], telling: ClaudeUsage.Limit?, tongueUntil = 0.0, limitsAt = 0.0, forgetAt = 0.0
+
+    private func hearLimits() {
+        guard inNotch, limitAlerts else { return }
+        toTell += limitNews.hear(ClaudeUsage.shared.fresh)
+    }
+
+    /// Each tick: Claude Code is asked every 10 min at most, and only while a session works (a quarter of a second of
+    /// processor, no tokens). What there is to tell waits until you can see it.
+    private func updateLimits(_ now: Double) {
+        guard inNotch, limitAlerts, let n = notch else {
+            tongue.close(animated: false)
+            telling = nil
+            tongueUntil = min(tongueUntil, now)
+            return
+        }
+        if now >= limitsAt, stack.order.contains(where: { stack.model($0)?.state == .working }) {
+            limitsAt = now + 600
+            ClaudeUsage.shared.refresh {}
+        }
+        if now >= forgetAt {                    // started over: no ring any more, Claude at work or not
+            forgetAt = now + 5
+            limitNews.forget()
+        }
+        let busy = opened != nil || beam != nil || leapIn != nil || isDragging || unseen || filmAway || menuUp
+        if tongue.isOpen {
+            guard busy || now > tongueUntil else { return }
+            tongue.close(animated: !reduceMotion)
+            if let l = telling, tongueUntil - now > NotchTongue.stay - 2.5 { toTell.insert(l, at: 0) }      // (no time to read it: again, later)
+            telling = nil
+            tongueUntil = min(tongueUntil, now)
+        } else if !busy, stack.isHidden, now > tongueUntil + 0.5, !toTell.isEmpty {
+            let l = toTell.removeFirst()
+            telling = l
+            tongueUntil = now + NotchTongue.stay
+            tongue.say(l, under: n, animated: !reduceMotion)
+            fixedSpace?.insert(tongue.window)
+        }
+    }
+
     /// A dot for each session, in the order of the team: with one session alone, he says it himself, unless he is behind
     /// the notch.
     private func updateMarks() {
         let scenes = cast.order.compactMap { stack.model($0).map { TeamArt.Scene($0.state) } }
-        let m = EarMarks(dots: scenes.count > (stand.who == .him ? 1 : 0) ? scenes : [])
+        let m = EarMarks(dots: scenes.count > (stand.who == .him ? 1 : 0) ? scenes : [], ring: limitAlerts ? limitNews.fullest : nil)
         guard m != ear.marks else { return }
         let wide = m.width != ear.marks.width
         ear.show(m, animated: !reduceMotion)
@@ -1462,7 +1514,7 @@ final class Bot: NSObject {
         updateMarks()
         if now >= lookBesideAt, swap == nil, opened == nil, let s = NSScreen.screens.first(where: { $0.frame.intersects(n.notch) }) {
             lookBesideAt = .infinity
-            let need = n.ear(build, marks: EarMarks(dots: [.work]).width).width         // (with its dots, there or not)
+            let need = n.ear(build, marks: max(ear.marks.width, EarMarks(dots: [.work]).width)).width         // (with its dots, there or not)
             MenuBarRoom.look(s, n.notch, need: need) { [weak self] free in
                 guard let self, self.notchSide == .auto, let free else { return }       // (no menu bar: nothing to cover)
                 self.freeSeen = free
@@ -1700,7 +1752,7 @@ final class Bot: NSObject {
         ["encoche": notch.map { "\(Int($0.notch.width)) × \(Int($0.notch.height)) pt" } ?? "aucune sur ces écrans", "dedans": inNotch, "chez_lui": livesInNotch,
          "oreille_pt": ear.isOpen ? Int(spriteRect.width) : 0, "cote": stand.side > 0 ? "droite" : "gauche", "cote_choisi": notchSide.rawValue,
          "debout": !inNotch ? "" : stand.who == .nobody ? "personne" : stand.guest?.rawValue ?? wantedHero.rawValue, "derriere": inNotch && stand.who == .nobody, "change": swap != nil || lookBesideAt < .infinity, "place_libre_pt": freeSeen.map { ["droite": Double($0.right), "gauche": $0.left.map(Double.init) ?? -1] } ?? [:],
-         "points": ear.isOpen ? ear.marks.dots.map(\.rawValue) : [], "attend_une_pause": opened == nil && asked != nil, "ecran": NotchSpot.described ?? "", "pas_de_grille_pt": Double(unit), "en_route": beam != nil ? "téléportation" : leapIn != nil ? "d'un bond" : "non",
+         "languette": tongue.saying, "anneau": ear.isOpen ? ear.marks.ring ?? 0 : 0, "points": ear.isOpen ? ear.marks.dots.map(\.rawValue) : [], "attend_une_pause": opened == nil && asked != nil, "ecran": NotchSpot.described ?? "", "pas_de_grille_pt": Double(unit), "en_route": beam != nil ? "téléportation" : leapIn != nil ? "d'un bond" : "non",
          "ouverte": opened.map { $0.all ? "toute l'équipe" : "sur celle qui t'attend" } ?? "non", "detail": opened?.chosen ?? "",
          "equipe": opened == nil ? [] : cast.order.map { "\($0) · \(cast.roles[$0]?.rawValue ?? "") · \(team.cells[$0]?.member?.scene.rawValue ?? "")" }]
     }
@@ -2610,7 +2662,8 @@ final class Bot: NSObject {
                 stack.isHidden = wait
                 return
             }
-            if bubbleHovered || stack.telling { bubblesUntil = now + 0.4 }
+            if asked != nil || tongue.isOpen { bubblesUntil = 0 }       // (a card waits for a pause of yours: not under your nose)
+            else if bubbleHovered || stack.telling { bubblesUntil = now + 0.4 }
             stack.isHidden = now >= bubblesUntil
             return
         }
@@ -2652,6 +2705,7 @@ final class Bot: NSObject {
         // bubbles, gathered close around him, the pointer is there for the bubble.
         if updateNotch(now) { updateLevel() }
         updateStand(now)
+        updateLimits(now)
         let pressing = NSEvent.pressedMouseButtons & 1 != 0
         updateTeam(now, m, pressed: pressing, fast: moved > 500 * max(0.008, tickGap))
         let over = opened == nil && !hiding && !filmAway && !bubbleHovered && beam == nil && leapIn == nil && spriteRect.insetBy(dx: -2, dy: -2).contains(m)
@@ -4382,7 +4436,7 @@ final class Bot: NSObject {
         guard let menu = menuProvider?() else { return }
         // His space is above every window, menus included: step out of it while his menu is open.
         let fixed = fixedSpace?.contains(window) == true
-        if fixed { for w in [window, ear.window, team.window] { fixedSpace?.remove(w) } }
+        if fixed { for w in [window, ear.window, team.window, tongue.window] { fixedSpace?.remove(w) } }
         stack.stopTyping()
         menuUp = true
         defer { menuUp = false }

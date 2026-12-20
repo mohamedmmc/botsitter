@@ -50,6 +50,11 @@ struct French: Texts {
     let wanderNote = "Sinon il reste dans son coin."
     let soundNote = "Une permission, une question, un plan à valider."
     let quietNote = "Sa carte s'ouvre quand même, sans bruit."
+    let limitAlert = "Prévenir avant la limite"
+    let limitAlertNote = "Sous l'encoche, à 90 % de ton forfait Claude, puis à 100 %."
+    func limitNear(_ name: String, _ share: String) -> String { "\(name) : \(share)" }
+    func limitReached(_ name: String) -> String { "\(name) : limite atteinte" }
+    func limitBack(_ time: String?, day: String?) -> String { (["reprend"] + [day.map { "le \($0)" }, time.map { "à \($0)" }].compactMap { $0 }).joined(separator: " ") }
     let talksNote = "Ses petits mots. Les cartes de Claude restent."
     let automaticShort = "Automatique"
     let limitSessionShort = "5 h"

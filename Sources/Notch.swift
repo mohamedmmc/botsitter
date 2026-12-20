@@ -39,9 +39,11 @@ struct NotchSpot: Equatable {
         let beside = 3 + b.half * unit(b), behind: CGFloat = -34
         return CGPoint(x: ((side > 0 ? notch.maxX : notch.minX) + side * (behind + (beside - behind) * out)).rounded(), y: notch.minY + 4)
     }
-    /// The ear, beside the notch, around him (`b`; nil: he is behind it), and past him, that much for `marks`.
+    /// The ear, beside the notch, around him (`b`; nil: he is behind it), and past him, that much for `marks`: past what he
+    /// holds at that side too.
     func ear(_ b: Build?, marks: CGFloat = 0) -> NSRect {
-        let w = ((b.map { 2 * $0.half * unit($0) + 9 } ?? (marks > 0 ? 8 : 0)) + (marks > 0 ? marks + 2 : 0)).rounded(.up)
+        let held = b.map { max(0, ((side > 0 ? $0.reach.right : $0.reach.left) * 9.6 - $0.half) * unit($0) - 3) } ?? 0
+        let w = ((b.map { 2 * $0.half * unit($0) + 9 } ?? (marks > 0 ? 8 : 0)) + (marks > 0 ? held + marks + 2 : 0)).rounded(.up)
         return NSRect(x: side > 0 ? notch.maxX : notch.minX - w, y: notch.minY, width: w, height: notch.height)
     }
 
@@ -61,13 +63,20 @@ struct NotchSpot: Equatable {
 /// What his ear says of your sessions while the notch is closed: a still dot for each, past him, its color what it is doing.
 struct EarMarks: Equatable {
     var dots: [TeamArt.Scene] = []
-    private static let dot: CGFloat = 5, gap: CGFloat = 2
-    var width: CGFloat { dots.isEmpty ? 0 : Self.dot }
+    /// The fullest limit of your plan, from 90 % until it starts over: a ring, over them.
+    var ring: Int?
+    private static let dot: CGFloat = 5, gap: CGFloat = 2, round: CGFloat = 10
+    private var columns: Int { ring != nil && dots.count > 2 ? 2 : 1 }
+    private var dotted: CGFloat { dots.isEmpty ? 0 : CGFloat(columns) * (Self.dot + Self.gap) - Self.gap }
+    var width: CGFloat { max(dotted, ring == nil ? 0 : Self.round) }
 
-    /// Each dot, in a column `height` high, from its top left.
-    func places(_ height: CGFloat) -> [NSRect] {
-        let d = Self.dot, all = CGFloat(dots.count) * (d + Self.gap) - Self.gap, top = ((height - all) / 2).rounded()
-        return dots.indices.map { NSRect(x: 0, y: top + CGFloat($0) * (d + Self.gap), width: d, height: d) }
+    /// Each dot, then the ring, in a column `height` high, from its top left.
+    func places(_ height: CGFloat) -> (dots: [NSRect], ring: NSRect) {
+        let d = Self.dot, step = d + Self.gap, rows = (dots.count + columns - 1) / columns
+        let under = dots.isEmpty ? 0 : CGFloat(rows) * step - Self.gap, over = ring == nil ? 0 : Self.round + (dots.isEmpty ? 0 : 3)
+        let top = ((height - over - under) / 2).rounded(), left = (width - dotted) / 2
+        return (dots.indices.map { NSRect(x: left + CGFloat($0 % columns) * step, y: top + over + CGFloat($0 / columns) * step, width: d, height: d) },
+                NSRect(x: (width - Self.round) / 2, y: top, width: Self.round, height: Self.round))
     }
 }
 
@@ -77,7 +86,8 @@ final class NotchEar {
     static let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
 
     let window = BotPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 40), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    private let shape = CAShapeLayer(), column = CALayer()
+    private let shape = CAShapeLayer(), column = CALayer(), ring = LimitRing()
+    private var dots: [CALayer] = []
     private(set) var isOpen = false
     private(set) var marks = EarMarks()
     private var spot: NotchSpot?
@@ -92,21 +102,23 @@ final class NotchEar {
         shape.fillColor = .black
         root.addSublayer(shape)
         root.addSublayer(column)
+        ring.isHidden = true
+        column.addSublayer(ring)
         window.contentView = v
     }
 
     /// These dots, along its outer edge (`open` it as wide as they need). Nothing is drawn again until one changes.
     func show(_ m: EarMarks, animated: Bool) {
-        guard m != marks || column.sublayers?.count ?? 0 != m.dots.count else { return }
-        let appears = marks.dots.isEmpty && !m.dots.isEmpty
+        guard m != marks else { return }
+        let appears = marks.width == 0
         marks = m
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        while column.sublayers?.count ?? 0 > m.dots.count { column.sublayers?.last?.removeFromSuperlayer() }
-        while column.sublayers?.count ?? 0 < m.dots.count { column.addSublayer(CALayer()) }
+        while dots.count > m.dots.count { dots.removeLast().removeFromSuperlayer() }
+        while dots.count < m.dots.count { dots.append(CALayer()); column.addSublayer(dots.last!) }
         placeMarks()
         NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
-            for (l, s) in zip(column.sublayers ?? [], m.dots) { l.backgroundColor = s.color?.cgColor }
+            for (l, s) in zip(dots, m.dots) { l.backgroundColor = s.color?.cgColor }
         }
         CATransaction.commit()
         if appears { reveal(animated) }
@@ -128,10 +140,13 @@ final class NotchEar {
         guard let s = spot else { return }
         let h = s.notch.height, out = s.notch.width / 2 + width - 6
         column.frame = NSRect(x: s.side > 0 ? out - marks.width : window.frame.width - out, y: 4, width: marks.width, height: h)
-        for (l, r) in zip(column.sublayers ?? [], marks.places(h)) {
-            l.frame = NSRect(x: r.minX, y: h - r.maxY, width: r.width, height: r.height)
+        let p = marks.places(h), up = { (r: NSRect) in NSRect(x: r.minX, y: h - r.maxY, width: r.width, height: r.height) }
+        for (l, r) in zip(dots, p.dots) {
+            l.frame = up(r)
             l.cornerRadius = r.width / 2
         }
+        ring.isHidden = marks.ring == nil
+        if let n = marks.ring { ring.show(n, in: up(p.ring), width: 2.5) }
     }
 
     /// Opens beside that notch, `width` wide, like something soft; at once without `animated`. At another side, or another

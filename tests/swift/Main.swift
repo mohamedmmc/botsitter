@@ -13,6 +13,7 @@ func tReveal(bundleID: String?, tty: String?) { opened.append("\(bundleID ?? "?"
 
 let d = TestDefaults.shared
 d.set(true, forKey: "setupDone"); d.set(false, forKey: "sound"); d.set(false, forKey: "dodge"); d.set(true, forKey: "claudeCodeOffered")
+if let t = ProcessInfo.processInfo.environment["DITES"] { d.set(Data(t.utf8), forKey: "limitsTold") }        // les limites déjà annoncées au lancement d'avant
 d.set(60.0, forKey: "homeX"); d.set(60.0, forKey: "homeY")
 if ProcessInfo.processInfo.environment["ENCOCHE"] == "dedans" || ProcessInfo.processInfo.environment["DEDANS"] != nil { d.set(true, forKey: "inNotch") }
 Language.choice = .french
@@ -169,6 +170,8 @@ func run(_ c: [String]) -> Any {
         return r
     case "drop": tPressed = 0; tClicked = CACurrentMediaTime(); w.sendEvent(event(.leftMouseUp, w.convertPoint(fromScreen: tMouse), w)); return "ok"
     case "notch": return bot.notchState.merging(["taille": bot.tShrink, "oreille": bot.tEar, "bulles": !stack.isHidden, "niveau": w.level.rawValue, "alpha": bot.tBody]) { $1 }
+    case "plustard": bot.tLater(Double(c[1])!); return "ok"                       // c[1] secondes ont passé : des limites sont reparties à zéro
+    case "dixminutes": bot.tLookLimits(); return "ok"                             // dix minutes ont passé depuis qu'il a regardé les limites
     case "tape": tTyped = CACurrentMediaTime() + Double(c[1])!; return "ok"      // tu tapes au clavier, encore c[1] secondes
     case "devant": bot.isInFront = { _ in c[1] == "1" }; return "ok"             // tu as sous les yeux la session qui demande
     case "barre":               // les points libres à droite, puis à gauche de l'encoche (-1 : on ne sait pas ; « cachée » : pas de barre), comme si tu changeais d'app
@@ -275,6 +278,7 @@ func run(_ c: [String]) -> Any {
                 return ["choix": (0..<s.segmentCount).map { s.label(forSegment: $0) ?? "" }, "pris": s.selectedSegment, "actif": s.isEnabled, "bulle": r.tNote]
             }
     case "voice": return bot.tVoice
+    case "dites": return String(decoding: d.data(forKey: "limitsTold") ?? Data(), as: UTF8.self)
     case "saved": return TestDefaults.shared.string(forKey: c[1]) ?? ""
     case "menulive":            // le vrai menu, laissé ouvert : ses lignes à l'ouverture, puis après c[1] secondes
         let menu = delegate.tMenu()

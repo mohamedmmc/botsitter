@@ -25,6 +25,9 @@ final class ClaudeUsage {
     private var limitsAt = Date.distantPast
     private var busy = false
     private var waiting: [() -> Void] = []
+    var onRead: (() -> Void)?               // each time Claude Code gives them, whoever asked
+    /// Not those of half an hour ago.
+    var fresh: [Limit] { Date().timeIntervalSince(limitsAt) > 1800 ? [] : limits }
 
     /// Asks again if the last answer is old: 5 minutes, or 20 s when it had no limits (you may have just signed in).
     /// `done` (main thread) only when one comes in. Figures of half an hour ago are forgotten: they would mislead.
@@ -52,6 +55,7 @@ final class ClaudeUsage {
         let tell = waiting
         waiting = []
         tell.forEach { $0() }
+        onRead?()
     }
 
     /// For off-screen previews: these, without asking anyone.
@@ -109,6 +113,15 @@ extension ClaudeUsage {
         case .session: return txt.limitSession
         case .week: return txt.limitWeek
         case .model(let n): return txt.limitWeek(n)
+        }
+    }
+
+    /// Where there is little room: "5 h", "Week", "Opus".
+    static func short(_ l: Limit) -> String {
+        switch l.kind {
+        case .session: return txt.limitSessionShort
+        case .week: return txt.limitWeekRing
+        case .model(let n): return n
         }
     }
 

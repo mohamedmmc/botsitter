@@ -53,6 +53,8 @@ extension Bot {
     func tReduce(_ on: Bool) { setReduceMotion(on) }
     func tFull(_ app: String?) { fullScreenApp = app }
     func tLookBeside() { lookBeside(after: 0) }
+    func tLater(_ s: Double) { limitNews.forget(Date() + s) }
+    func tLookLimits() { ClaudeUsage.shared.tForget(); limitsAt = 0 }
     func tVideo(_ on: Bool) { video.tSet(on) }
     func tUnseen(_ on: Bool) { setUnseen("essai", on) }
     /// Tout ce que ce personnage peut dire, par moment.
@@ -113,6 +115,9 @@ extension SessionBubble {
         return [f.minX, f.minY, f.maxX, f.maxY].map(Double.init)
     }
 }
+
+//// ClaudeUsage.swift
+extension ClaudeUsage { func tForget() { readAt = nil } }       // il peut redemander tout de suite
 
 //// MenuBarRoom.swift
 var tFree: MenuBarRoom.Free?, tLooks = 0        // ce que l'essai dit de la barre des menus, et combien de fois Bip a regardé

@@ -2576,6 +2576,17 @@ final class ClaudeLink {
     /// 3:30pm" (or "Jan 2, 2027, 9am"), or an older "…limit reached|1734567890". In Bip's language and your
     /// region's clock, with the day when it isn't today. Nil when none says.
     static func resumeTime(_ texts: [String?], now: Date = Date(), locale: Locale = clockLocale) -> (day: String?, time: String)? {
+        guard let when = resumeDate(texts, now: now) else { return nil }
+        let f = DateFormatter()
+        f.locale = locale
+        f.setLocalizedDateFormatFromTemplate("jmm")
+        let time = f.string(from: when)
+        guard !Calendar.current.isDate(when, inSameDayAs: now) else { return (nil, time) }
+        f.setLocalizedDateFormatFromTemplate("dMMM")
+        return (f.string(from: when), time)
+    }
+
+    static func resumeDate(_ texts: [String?], now: Date = Date()) -> Date? {
         var cal = Calendar.current
         cal.timeZone = .current
         var when: Date?
@@ -2598,14 +2609,7 @@ final class ClaudeLink {
                 }
             }
         }
-        guard let when else { return nil }
-        let f = DateFormatter()
-        f.locale = locale
-        f.setLocalizedDateFormatFromTemplate("jmm")
-        let time = f.string(from: when)
-        guard !cal.isDate(when, inSameDayAs: now) else { return (nil, time) }
-        f.setLocalizedDateFormatFromTemplate("dMMM")
-        return (f.string(from: when), time)
+        return when
     }
 
     /// Bip's language, your region's clock (24 h in France, even in English).

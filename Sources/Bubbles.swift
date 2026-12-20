@@ -1232,8 +1232,9 @@ final class BubbleStack: NSView {
     /// else. With the request each was showing, to tell a new one.
     private var putAwayCards: [String: (ask: UUID?, line: String)] = [:]
     var putAway: [String] { putAwayCards.keys.sorted() }
-    /// A session waits for you in the column, its card not put away.
-    var waitingShown: Bool { cardHeights.keys.contains { putAwayCards[$0] == nil } }
+    /// The sessions that wait for you, their card not put away.
+    private var waitingCards: Set<String> { Set(cardHeights.keys.filter { putAwayCards[$0] == nil }) }
+    var waitingShown: Bool { !waitingCards.isEmpty }
     /// A click on "+N".
     var onMore: (() -> Void)?
 
@@ -1248,13 +1249,19 @@ final class BubbleStack: NSView {
     private var zone: [NSRect] = []
     private static let more = "+"           // the row of `overflow`
 
-    // Gathered around him, hidden behind an edge (see `Perch`).
-    /// Around what; kept while they are gathered.
+    // Gathered around him (see `Perch`).
+    /// Around what.
     private var perch: Perch?
-    /// They are in an arc around him, small discs all of them, rather than in a column beside him.
+    /// They have another arc to go to, around another side of him.
+    private var turned = false
+    /// They are in an arc around him, small discs, rather than in a column beside him.
     private(set) var gathered = false
     private var arcDue = false
-    /// On their way from the column to the arc, or back: where the middle of each one was.
+    /// Gathered, those whose card stands beside him all the same: it waits for you.
+    private(set) var aside: Set<String> = []
+    /// The rows of the column: all of them, or only those cards.
+    private var column: [String] { gathered ? order.filter(aside.contains) : order + (overflow.isHidden ? [] : [Self.more]) }
+    /// On their way from the column to the arc, or back, or to another arc: where the middle of each one was.
     private var glide: (from: [String: NSPoint], start: CFTimeInterval, length: CFTimeInterval)?
     var gliding: Bool { glide != nil }
     /// What the disc under the pointer says, or the one that has just finished: its line opens past the arc, and no
@@ -1421,22 +1428,33 @@ final class BubbleStack: NSView {
         moving = true
     }
 
-    /// Hidden behind an edge (`p`), the bubbles leave their column and gather around him; out again (nil), they go back
-    /// to it. A card that waits for you needs the column: they stay in it, or go back to it. Never under your pointer:
-    /// once it has gone. `length`: how long they take (as he slips behind his edge, or comes out).
-    func gather(around p: Perch?, length: CFTimeInterval) {
-        if let p, p != perch {
+    /// The bubbles are gathered around him, over his head or, hidden behind an edge, around what shows of him (`p`). A
+    /// card that waits for you stands beside him, and joins them once you have answered; behind an edge, there is no
+    /// room for both: they all go to the column with it. Nothing moves under your pointer: once it has gone (a card
+    /// that comes meanwhile opens, unless the pointer is on that very bubble). `length`: how long they take (as he slips
+    /// behind his edge, or comes out).
+    func gather(around p: Perch, length: CFTimeInterval) {
+        if p != perch {
+            if gathered, let was = perch, p.turned(from: was) { turned = true }
             perch = p
             moving = true
         }
-        let want = p != nil && !waitingShown
-        guard want != gathered, !held else { return }
+        let cards = waitingCards, whole = p.clear != nil, want = whole || cards.isEmpty
+        if held {
+            let late = cards.subtracting(aside).filter { $0 != hoveredRow && $0 != labelled }
+            if gathered, whole, !late.isEmpty { aside.formUnion(late); plan(); moving = true }
+            return
+        }
+        guard want != gathered || turned || aside != (whole ? cards : []) else { return }
+        turned = false
+        aside = whole ? cards : []
         var from: [String: NSPoint] = [:]
         for (id, b) in bubbles where b.placed { from[id] = NSPoint(x: b.frame.midX, y: b.frame.midY) }
         if !overflow.isHidden { from[Self.more] = NSPoint(x: overflow.frame.midX, y: overflow.frame.midY) }
         glide = length > 0 ? (from, CACurrentMediaTime(), length) : nil
         gathered = want
         arcDue = want
+        plan()
         moving = true
     }
 
@@ -1444,9 +1462,9 @@ final class BubbleStack: NSView {
     /// first) and the others folded into capsules. Worked out from the cards' heights at rest, so hovering a
     /// card never folds another one under the pointer.
     private func plan() {
-        let waiting = order.filter { cardHeights[$0] != nil && putAwayCards[$0] == nil }
-        let rows = order.map { putAwayCards[$0] == nil ? cardHeights[$0] ?? SessionBubble.orbSize : SessionBubble.orbSize }
-        let full = rows.reduce(0, +) + 8 * CGFloat(max(0, rows.count - 1)) + (overflow.isHidden ? 0 : 8 + 26)
+        let waiting = order.filter { cardHeights[$0] != nil && putAwayCards[$0] == nil }, alone = perch?.clear != nil
+        let rows = (alone ? waiting : order).map { putAwayCards[$0] == nil ? cardHeights[$0] ?? SessionBubble.orbSize : SessionBubble.orbSize }
+        let full = rows.reduce(0, +) + 8 * CGFloat(max(0, rows.count - 1)) + (overflow.isHidden || alone ? 0 : 8 + 26)
         var fold: Set<String> = []
         if waiting.count > 1, full > room {
             let open = openCard.flatMap { waiting.contains($0) ? $0 : nil } ?? waiting[0]
@@ -1465,6 +1483,19 @@ final class BubbleStack: NSView {
             let o = NSPoint(x: max(r.minX, min(v.frame.minX, r.maxX - v.frame.width)), y: max(r.minY, min(v.frame.minY, r.maxY - v.frame.height)))
             if o != v.frame.origin { v.setFrameOrigin(o) }
         }
+    }
+
+    /// How low their arc goes (nil: they are in a column, beside him): over his head, what he draws stops there
+    /// (`Bip3D.ceiling`).
+    var arcBottom: CGFloat? {
+        let a = arc
+        return a.isNull ? nil : a.minY
+    }
+    /// Their arc: the room it takes (null: they are in a column).
+    private var arc: NSRect {
+        guard gathered else { return .null }
+        return order.compactMap { aside.contains($0) ? nil : bubbles[$0]?.target }.filter { !$0.isEmpty }
+            .reduce(overflow.isHidden || overflowPlace.isEmpty ? .null : overflowPlace) { $0.union($1) }
     }
 
     /// How far the column reaches from `anchor` (up, or down when `downward`), bubbles not yet in their
@@ -1538,12 +1569,15 @@ final class BubbleStack: NSView {
         let now = Date()
         // A bubble not yet in its place (its first tick, at the column's corner) is under no pointer.
         let onLabel = labelled.flatMap { bubbles[$0] != nil && label!.frame.contains(mouse) ? $0 : nil }
-        // Gathered around him, only their discs count: the pointer between them and him is there for him.
-        func on(_ f: NSRect, _ margin: CGFloat) -> Bool {
-            gathered ? hypot(mouse.x - f.midX, mouse.y - f.midY) <= f.width / 2 + 1 : f.insetBy(dx: -margin, dy: -margin).contains(mouse)
+        // Gathered around him, only their discs count: the pointer between them and him is there for him. (A card beside
+        // him counts whole.)
+        func on(_ f: NSRect, _ margin: CGFloat, disc: Bool) -> Bool {
+            disc ? hypot(mouse.x - f.midX, mouse.y - f.midY) <= f.width / 2 + 1 : f.insetBy(dx: -margin, dy: -margin).contains(mouse)
         }
-        let hovered = onLabel ?? order.last { bubbles[$0].map { $0.placed && on($0.frame, 3) } ?? false }
-        let onMore = !overflow.isHidden && on(overflow.frame, 0)
+        let hovered = onLabel ?? order.last { id in
+            bubbles[id].map { $0.placed && on($0.frame, 3, disc: gathered && !aside.contains(id)) } ?? false
+        }
+        let onMore = !overflow.isHidden && on(overflow.frame, 0, disc: gathered)
         hold(mouse, on: hovered ?? (onMore ? Self.more : nil), now)
         if let h = hovered, bubbles[h]?.mode == .card { openCard = h }      // the one you read stays open
         var changed = false
@@ -1553,7 +1587,7 @@ final class BubbleStack: NSView {
             if b.growsDown != downward { b.growsDown = downward; changed = true }
             looks[id] = wanted(b, over: hovered == id, mouse, now)
         }
-        if !gathered, moving || changed || looks.contains(where: { bubbles[$0.key]?.look != $0.value }) { fit(&looks, hovered) }
+        if !column.isEmpty, moving || changed || looks.contains(where: { bubbles[$0.key]?.look != $0.value }) { fit(&looks, hovered) }
         if openLabel(hovered, now) { changed = true }
         for (id, l) in looks {
             guard let b = bubbles[id], b.look != l else { continue }
@@ -1568,7 +1602,11 @@ final class BubbleStack: NSView {
             for id in order where bubbles[id]?.tickClock(now) == true { changed = true }
             if labelled != nil, label?.tickClock(now) == true { changed = true }
         }
-        if changed || moving { if gathered { layoutArc() } else { layoutColumn() } }
+        if changed || moving {
+            if gathered { layoutArc() }
+            if !gathered || !aside.isEmpty { layoutColumn() }
+            if gathered { placeLabel() }
+        }
         let k = glide.map { min(1, (CACurrentMediaTime() - $0.start) / $0.length) } ?? 1
         func off(_ id: String, _ f: NSRect) -> CGPoint {
             guard k < 1, let p = glide?.from[id] else { return .zero }
@@ -1596,7 +1634,7 @@ final class BubbleStack: NSView {
     /// the pointer: its buttons stay put.
     private func wanted(_ b: SessionBubble, over: Bool, _ mouse: NSPoint, _ now: Date) -> SessionBubble.Look {
         let id = b.model.id
-        if gathered { return .init(mode: .orb) }         // its words open past the arc (`openLabel`)
+        if gathered, !aside.contains(id) { return .init(mode: .orb) }         // its words open past the arc (`openLabel`)
         if b.model.state == .waiting {
             if putAwayCards[id] != nil { return .init(mode: over ? .capsule : .orb) }
             if folded.contains(id) { return .init(mode: .capsule) }
@@ -1611,9 +1649,11 @@ final class BubbleStack: NSView {
     /// long as the pointer is on it, or on its way there), or else of the session that finished last. True if the
     /// label changed.
     private func openLabel(_ hovered: String?, _ now: Date) -> Bool {
-        let told = order.filter { bubbles[$0]?.announceUntil.map { $0 > now } ?? false }
+        let discs = order.filter { !aside.contains($0) }        // (a card says it all itself)
+        let told = discs.filter { bubbles[$0]?.announceUntil.map { $0 > now } ?? false }
             .max { bubbles[$0]!.announceUntil! < bubbles[$1]!.announceUntil! }
-        guard gathered, let id = hovered ?? (held ? labelled.flatMap { bubbles[$0] == nil ? nil : $0 } : nil) ?? told, let b = bubbles[id] else {
+        let on = hovered ?? (held ? labelled : nil)
+        guard gathered, let id = on.flatMap({ discs.contains($0) ? $0 : nil }) ?? told, let b = bubbles[id] else {
             return label.map { GlassPill.show($0, false) } ?? false
         }
         let l = label ?? SessionBubble(b.model)
@@ -1654,7 +1694,7 @@ final class BubbleStack: NSView {
 
     /// Where the row would start with every card before it at rest and no gap.
     private func resting(before row: String) -> CGFloat {
-        order.prefix { $0 != row }.reduce(0) { y, id in
+        column.prefix { $0 != row }.reduce(0) { y, id in
             let open = putAwayCards[id] == nil && !folded.contains(id)
             return y + (open ? cardHeights[id] ?? SessionBubble.orbSize : SessionBubble.orbSize) + Self.gap
         }
@@ -1674,7 +1714,7 @@ final class BubbleStack: NSView {
             rows.append((id, at, (held ? places[id]?.step : nil) ?? rows.count))
             y = at + height(id) + Self.gap
         }
-        let ids = order + (overflow.isHidden ? [] : [Self.more])
+        let ids = column
         if held, let row = hoveredRow, let limit = places[row]?.y, let k = ids.firstIndex(of: row) {
             var after: [String] = []
             for id in ids[..<k] {
@@ -1693,7 +1733,7 @@ final class BubbleStack: NSView {
         guard let perch else { return }
         if arcDue || !held {
             arcDue = false
-            let ids = order + (overflow.isHidden ? [] : [Self.more])
+            let ids = order.filter { !aside.contains($0) } + (overflow.isHidden ? [] : [Self.more])
             for (id, c) in zip(ids, perch.places(ids.count)) {
                 let w = id == Self.more ? overflow.beadWidth : Perch.bead
                 let f = NSRect(x: c.x - (w / 2).rounded(), y: c.y - Perch.bead / 2, width: w, height: Perch.bead)
@@ -1701,21 +1741,27 @@ final class BubbleStack: NSView {
             }
             places = [:]
         }
-        if let id = labelled, let bead = bubbles[id]?.target {
-            let arc = (order.compactMap { bubbles[$0]?.target }.filter { !$0.isEmpty } + (overflow.isHidden ? [] : [overflowPlace])).reduce(NSRect.null) { $0.union($1) }
-            label!.target = perch.label(label!.wantedSize, for: bead, past: arc)
-        }
         if held { growZone() }
     }
 
-    /// Rows from the bottom up (or from the top down), next to Bip, curving slightly in towards his head.
+    private func placeLabel() {
+        guard let perch, let label, let id = labelled, let bead = bubbles[id]?.target else { return }
+        let cards = column.compactMap { bubbles[$0]?.target }.reduce(NSRect.null) { $0.union($1) }
+        label.target = perch.label(label.wantedSize, for: bead, past: arc, cards: cards)
+        if held { growZone() }
+    }
+
+    /// Rows from the bottom up (or from the top down), next to Bip, curving slightly in towards his head. Cards alone,
+    /// the others over his head: straight, and past their arc if it comes down as low.
     private func layoutColumn() {
         let (rows, _) = arrange { bubbles[$0]?.wantedSize.height ?? Self.moreHeight }
         places = [:]
+        let arc = arc, low = !arc.isNull && (!downward || arc.minY < anchor.y)
+        let start = !low ? anchor.x : side < 0 ? min(anchor.x, arc.minX - 6) : max(anchor.x, arc.maxX + 6)
         for r in rows {
             let b = bubbles[r.id]
             let s = b?.wantedSize ?? NSSize(width: max(overflowSize.width, 40), height: Self.moreHeight)
-            let near = anchor.x - side * min(CGFloat(r.step) * 5, inwardMax)
+            let near = start - side * (gathered ? 0 : min(CGFloat(r.step) * 5, inwardMax))
             let f = NSRect(x: (side < 0 ? near - s.width : near).rounded(),
                            y: (downward ? anchor.y - r.y - s.height : anchor.y + r.y).rounded(), width: s.width, height: s.height)
             if let b { b.target = f } else { overflowPlace = f; if overflow.frame != f { overflow.frame = f } }

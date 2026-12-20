@@ -1,4 +1,4 @@
-"""Quand Bip gêne : il se cache, ses bulles en arc autour de lui ; pendant une vidéo en plein écran, il disparaît."""
+"""Ses bulles en arc autour de lui, visible ou caché ; quand il gêne, il se cache ; pendant une vidéo en plein écran, il disparaît."""
 from lib import *
 import urllib.request
 
@@ -27,17 +27,37 @@ def hide(corner, edge):
     until(lambda: T.extend(bip('follow', .1)) or T[-1]['cache'], 5, 0); return T + bip('follow', .6)
 def reach(f, edge): return max({'bas': b[3] - Y0, 'haut': Y1 - b[1], 'droite': X1 - b[0], 'gauche': b[2] - X0}[edge] for b in discs(f))      # jusqu'où elles vont sur l'écran, depuis son bord
 
+def head(): return info()['corps'][3] - .8 * 8      # le haut de sa tête, debout
+def over(f, but=()): return all(b[1] >= head() + 2 and b[3] < head() + 60 and abs(b[0] + b[2] - 2 * f['x']) < 160 for k, b in f['b'].items() if k not in but)
+def off(a, b): return a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]      # pas l'une sur l'autre, même d'un coin
+
+for corner in ('bas-droite', 'bas-gauche', 'haut-gauche', 'haut-droite'):
+    story(f'coin {corner}, visible'); bip.far(); bip('corner', corner); bip('follow', 1.2); T = bip('follow', .5); f = T[-1]; D = f['b'].values()
+    check('ses bulles en arc au-dessus de sa tête, petites, entières', bip('rows')['arc'] and over(f) and apart(f) and inside(T) and all(abs(b[2] - b[0] - 26) < .1 for b in D)); check('des deux côtés', min(b[0] for b in D) < f['x'] - 30 and max(b[2] for b in D) > f['x'] + 30)
+    a = bip('rows')['ordre'][1]; bip('hover', a); T = bip('follow', .8); f = T[-1]; check('survolée, sa ligne s’ouvre au-delà ; aucune ne bouge', bip('rows')['mot'].get('id') == a and inside(T) and max(gaps(T)) < .5 and all(off(f['mot'], b) for b in f['b'].values()) and f['mot'][1] > head() - 8)
+    bip.far(); until(lambda: not bip('rows')['mot'], 3); p = ask(1); r = bip.card(sid(1)); bip('follow', .5); T = bip('follow', .5); f = T[-1]; B = f['b']
+    check('une carte s’ouvre à côté de lui, les autres restent au-dessus de sa tête', bool(r) and bip('rows')['arc'] and over(f, [sid(1)]) and not over(f) and inside(T) and all(off(B[sid(1)], b) for k, b in B.items() if k != sid(1)))
+    a = next(k for k in bip('rows')['ordre'] if k != sid(1)); bip('hover', a); T = bip('follow', .6); f = T[-1]; check('en survoler une autre : sa ligne n’est pas sur la carte', len(f['mot']) == 4 and all(off(f['mot'], b) for b in f['b'].values()) and inside(T) and max(gaps(T)) < .5); bip.far(); bip.ready(sid(1))
+    check('clic sur « Refuser »', bip('click', 'deny', sid(1)) == 'ok' and 'deny' in p.stdout.read()); bip.far(); check('répondue, elle retourne dans l’arc', until(lambda: bip.row(sid(1))['mode'] == 'orb' and over(bip('follow', .05)[-1]), 4))
+
+story('une demande pendant que ta souris est sur une bulle, lui visible'); bip('hover', sid(0)); bip('follow', .3); p = ask(1); r = bip.card(sid(1)); T = bip('follow', .8); g = [(f['b'][sid(0)][0], f['b'][sid(0)][1]) for f in T]
+check('une autre : sa carte s’ouvre, celle sous la souris ne bouge pas', bool(r) and len(set(g)) == 1 and over(T[-1], [sid(1)])); bip.far(); bip.ready(sid(1)); bip('click', 'deny', sid(1)); p.wait(10); bip.far(); until(lambda: over(bip('follow', .05)[-1]), 4)
+bip('hover', sid(1)); bip('follow', .3); p = ask(1); bip('follow', 1); check('celle-ci : un « ? » tant que la souris y est', bip.row(sid(1))['mode'] == 'orb'); bip.far(); check('puis sa carte', bool(bip.card(sid(1)))); bip.ready(sid(1))
+check('rangée avec « – » : un « ? » dans l’arc', bip('click', 'fold', sid(1)) == 'ok' and not bip.far() is None and bool(until(lambda: over(bip('follow', .05)[-1]), 4))); check('un clic la rouvre', bip('click', 'card', sid(1)) == 'ok'); bip.far(); check('à côté de lui', bool(bip.card(sid(1)))); bip.ready(sid(1)); bip('click', 'deny', sid(1)); p.wait(10); bip.far(); until(lambda: over(bip('follow', .05)[-1]), 4)
+
 for corner, edge in (('bas-droite', 'droite'), ('bas-gauche', 'gauche'), ('haut-droite', 'droite'), ('bas-droite', 'bas'), ('haut-gauche', 'haut')):
     story(f'coin {corner}, caché derrière le bord {edge}'); bip.far(); way = hide(corner, edge); T = bip('follow', 6); dx, dy = gaps(T)
     check('il se cache', T[-1]['cache'], info()['act']); check('les bulles restent collées à lui', bip('rows')['arc'] and dx <= 1.5 and dy <= 1.5, f'{dx:.1f} et {dy:.1f} pt'); check('petites, sans se toucher', all(abs(b[2] - b[0] - 26) < .1 for b in T[-1]['b'].values()) and apart(T[-1]))
     check('entières à l’écran, en chemin aussi', inside(way + T)); bip('back'); T = bip('follow', .6); check('il revient, les bulles avec lui', not T[-1]['cache'] and inside(T), info()['act'])
-    T = bip('follow', 1.4); check('de nouveau en colonne', not bip('rows')['arc'] and max(gaps(T)) <= 1.5 and all(abs(b[2] - b[0] - 32) < .1 for b in T[-1]['b'].values()))
+    T = bip('follow', 1.4); check('de nouveau au-dessus de sa tête', bip('rows')['arc'] and over(T[-1]) and max(gaps(T)) <= 1.5 and apart(T[-1]))
 
 story('cinq sessions, à toutes les tailles')
 for i in (3, 4): hook(i, 'UserPromptSubmit', prompt='a')
 until(lambda: bip('rows')['plus'], 5)
 for size in (0, 2, 3, 1):
     bip('segment', size, 1)
+    for corner in ('bas-droite', 'haut-gauche'):
+        bip('corner', corner); bip('follow', 1.2); f = bip('follow', .1)[-1]; check(f'taille {size + 1}, {corner}, visible : quatre et « +1 », en arc, entières', len(discs(f)) >= 5 and bip('rows')['arc'] and apart(f) and inside([f]))
     for corner, edge in (('bas-droite', 'bas'), ('bas-gauche', 'gauche')):
         hide(corner, edge); f = bip('follow', .1)[-1]; check(f'taille {size + 1}, bord {edge} : quatre et « +1 », en arc, entières', len(discs(f)) >= 5 and apart(f) and inside([f]))
 hide('bas-droite', 'bas'); until(lambda: not bip('follow', .05)[-1]['oeil'], 8); f = bip('follow', .5)[-1]
@@ -101,6 +121,12 @@ p.kill(); hook(2, 'SessionEnd'); until(lambda: not bip.row(sid(2)), 5)
 
 story('vidéo alors qu’il est déjà caché'); hide('bas-droite', 'droite'); bip('follow', 3); bip('video', 1); check('il disparaît', until(lambda: info()['alpha'] == 0, 3)); T = bip('follow', 8); check('rien ne reparaît pendant 8 s', max(f['alpha'] for f in T) == 0)
 bip('video', 0); check('il revient à sa cachette', until(lambda: info()['alpha'] > .95 and info()['cache'], 4)); ins, outs, T = peeks(14); check('et ses coups d’œil reprennent', bool(ins or outs))
+
+story('en balade, appelé tout en haut de l’écran'); WANDER = "Se balade sur l'écran"; bip('back'); bip('follow', 1)
+for i in range(2): hook(i, 'Stop', last_assistant_message='Fini.')
+until(lambda: not bip('rows')['mot'], 12); bip('switch', WANDER); bip('mouse', X1 - 3, Y1 - 2); bip('tile', 0); bip('track', 15, 1); bip.far(); until(lambda: info()['act'] != 'walk', 5); T = bip('follow', .5)
+check('ses bulles ont leur place au-dessus de sa tête', over(T[-1]) and apart(T[-1]) and inside(T), f'{Y1 - T[-1]["y"]:.0f} pt sous le haut'); p = ask(1)
+check('une carte aussi, entière à côté de lui', bool(bip.card(sid(1))) and inside(bip('follow', 1)[-10:])); bip.ready(sid(1)); check('clic sur « Refuser »', bip('click', 'deny', sid(1)) == 'ok' and 'deny' in p.stdout.read()); bip.far(); bip('switch', WANDER)
 for i in range(2): hook(i, 'SessionEnd')
 until(lambda: not bip('rows')['ordre'], 5)
 

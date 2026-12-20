@@ -35,10 +35,10 @@ story('ses bulles et ses cachettes')
 for i in range(2): hook(i, 'UserPromptSubmit', prompt='a')
 until(lambda: len(bip('rows')['ordre']) == 2, 5)
 for who in WHO[1:]:
-    pick(who); bip.far(); until(lambda: info()['act'] != 'wave', 12); wide = info()['corps'][2] - info()['corps'][0]
+    pick(who); bip.far(); until(lambda: info()['act'] != 'wave', 12)
     for corner, edge in (('bas-droite', 'droite'), ('haut-gauche', 'haut'), ('bas-gauche', 'gauche'), ('bas-droite', 'bas')):
-        bip('corner', corner); bip('follow', 1.2); T = bip('follow', .3); near = min(min(abs(b[0] - f['x']), abs(b[2] - f['x'])) for f in T for b in f['b'].values())
-        ok = inside(T) and wide / 2 < near < wide / 2 + 30
+        bip('corner', corner); bip('follow', 1.2); T = bip('follow', .3); near = min(b[1] for f in T for b in f['b'].values()) - info()['corps'][3] + .8 * 8      # au-dessus de sa tête
+        ok = inside(T) and apart(T[-1]) and bip('rows')['arc'] and 2 < near < 30
         bip('hide', edge); until(lambda: bip('follow', .1)[-1]['cache'], 5); bip('follow', .6); T = bip('follow', 4); f = T[-1]; out = {'droite': f['x'] > X1 - 1, 'gauche': f['x'] < X0 + 1, 'bas': f['y'] < Y0, 'haut': f['y'] > Y1 - 14 * 8}[edge]
         check(f'{who}, {corner}, caché {edge}', ok and f['cache'] and out and gaps(T) <= 1.5 and inside(T) and apart(f) and bip('rows')['arc'], f'bulle à {near:.0f} pt, écart {gaps(T):.1f} pt'); bip('back'); bip('follow', 1.5)
 p = ask(1); check('une demande : sa carte, entière', bool(bip.card(sid(1))) and inside(bip('follow', 1.5))); bip.ready(sid(1))

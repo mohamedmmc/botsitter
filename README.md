@@ -35,7 +35,7 @@ Claude wants to run a command? Bip shows you which one. Click **Allow** or **Den
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/images/en/bulle.webp" alt="An open bubble next to Bip: Fix the cart bug, editing cart.js"><br><b>Hover over a bubble</b><br>See what Claude is doing.</td>
+    <td align="center" width="50%"><img src="docs/images/en/bulle.webp" alt="An open bubble above Bip's head: Fix the cart bug, editing cart.js"><br><b>Hover over a bubble</b><br>See what Claude is doing.</td>
     <td align="center" width="50%"><img src="docs/images/en/menu.webp" alt="Bip's menu: his actions, your Claude sessions and your usage limits"><br><b>Right-click Bip</b><br>Sessions, limits, settings: it's all there.</td>
   </tr>
 </table>

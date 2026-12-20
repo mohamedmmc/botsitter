@@ -126,10 +126,10 @@ final class Bip3D {
     static let reachLeft: CGFloat = 0.8, reachRight: CGFloat = 1.1
     /// Points from his middle to the edge of what he draws on one side (-1 left, +1 right).
     func reach(_ side: CGFloat) -> CGFloat { ((side < 0 ? build.reach.left : build.reach.right) * pointsPerUnit).rounded(.up) }
-    /// His speech bubble is over his head: its bottom, less a hair, in points above the bottom of his area
-    /// (infinite: no bubble there). The Metal layer goes far above his head (he jumps, throws his arms up), so
-    /// under that glass too, and each frame, each step of his breathing made the window server blur it again for
-    /// as long as he talked. While all he draws stays below (see `keepBelowSpeech`), the layer is cut there.
+    /// His session bubbles, or his speech bubble, are over his head: their bottom, less a hair, in points above the
+    /// bottom of his area (infinite: nothing there). The Metal layer goes far above his head (he jumps, throws his arms
+    /// up), so under that glass too, and each frame, each step of his breathing made the window server blur it again.
+    /// While all he draws stays below (see `keepBelowSpeech`), the layer is cut there.
     var ceiling: CGFloat = .infinity
     private var cutAt: CGFloat = .infinity
     private var areaSize = CGSize.zero
@@ -138,7 +138,7 @@ final class Bip3D {
     var layerState: String {
         let w = Int(metal.bounds.width.rounded())
         return (wideShown ? "\(w) pt, toute la zone" : "\(w) pt, arrêtée avant les bulles à \(tightSide < 0 ? "gauche" : "droite")")
-            + (cutAt.isFinite ? ", coupée à \(Int(cutAt)) pt sous sa bulle de parole" : "")
+            + (cutAt.isFinite ? ", coupée à \(Int(cutAt)) pt, sous le verre au-dessus de sa tête" : "")
     }
     /// His middle, from the Metal layer's centre (not 0 when the layer stops short on one side).
     private var bipX: CGFloat = 0

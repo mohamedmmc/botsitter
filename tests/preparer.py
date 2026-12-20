@@ -49,6 +49,16 @@ swap('Updates.swift', 'URL(string: "https://api.github.com/repos/mohamedmmc/bots
 swap('Updates.swift', 'Variant.fromMain && !Variant.isDebug', f'{ENV}["GITHUB"] != nil')
 swap('Updates.swift', 'Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"', '"1.31"')
 swap('App.swift', '.now() + 20', '.now() + 0.5')
+# « Mettre à jour Botsitter » : la clé et le faux GitHub de l'essai (MAJ, CLE), une fausse app à remplacer, et rien n'est lancé.
+p = out + '/SelfUpdate.swift'; s = open(p).read()
+s, n = re.subn(r'static let key = "[^"]{44}"', f'static let key = {ENV}["CLE"] ?? ""', s)
+if n != 1: sys.exit('tests/preparer.py : clé introuvable dans Sources/SelfUpdate.swift')
+open(p, 'w').write(s)
+swap('SelfUpdate.swift', '"https://github.com/mohamedmmc/botsitter/releases/"', f'({ENV}["MAJ"] ?? "http://127.0.0.1:9/")')
+swap('SelfUpdate.swift', 'static let id = Variant.releaseID', 'static let id = "local.bip.essai"')
+swap('SelfUpdate.swift', 'Bundle.main.bundleURL', f'URL(fileURLWithPath: NSHomeDirectory() + ({ENV}["MAJ"] == nil ? "/rien" : "/Applications/Botsitter.app"))')
+swap('SelfUpdate.swift', 'NSWorkspace.shared.openApplication(at: app, configuration: conf) { new, _ in\n            DispatchQueue.main.async { then { new.map { !$0.isTerminated } ?? false } }', f'tLaunch(app, conf) {{ ok in\n            DispatchQueue.main.async {{ then {{ ok }} }}')
+swap('SelfUpdate.swift', '.now() + 20', '.now() + 0.5')
 
 for p in glob.glob(out + '/*.swift'):
     s = open(p).read()

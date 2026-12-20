@@ -124,6 +124,12 @@ protocol Texts {
     func askHim(_ name: String) -> String    // above Dance, Code, Talk
     func newBip(_ version: String) -> String         // menu: a newer Bip can be downloaded
     func newBipHint(_ current: String) -> String
+    var updateNow: String { get }                   // menu: he does it all himself
+    var updating: String { get }
+    func updateHint(_ version: String, _ current: String) -> String
+    func updatingSaid(_ version: String) -> String
+    func updateFailed(_ version: String) -> String
+    func updated(_ version: String) -> String       // his first words in the new one
     var checkUpdates: String { get }
     var checkUpdatesHint: String { get }
     var reportBug: String { get }
@@ -217,6 +223,7 @@ protocol Texts {
     var connectAsk: String { get }               // first launch without the hook
     var updateAsk: String { get }                // plugged in by an older Bip: once per version, and on the icon's tooltip
     func newBipSaid(_ version: String) -> String  // a newer Bip is out: once per version
+    func newBipToGet(_ version: String) -> String // the same, where he can't put himself in it
     var connectedToClaude: String { get }
     var claudeUpdated: String { get }
     var disconnectedFromClaude: String { get }

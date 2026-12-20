@@ -9,11 +9,14 @@ for home in [NSHomeDirectory(), FileManager.default.homeDirectoryForCurrentUser.
 
 var opened: [String] = []
 func tReveal(bundleID: String?, tty: String?) { opened.append("\(bundleID ?? "?") \(tty ?? "-")") }
+var launched: [String] = []
+func tLaunch(_ app: URL, _ conf: NSWorkspace.OpenConfiguration, _ then: @escaping (Bool) -> Void) { launched.append(app.path); then(ProcessInfo.processInfo.environment["LANCEMENT"] != "raté") }
 @discardableResult func tOpen(_ url: URL) -> Bool { opened.append(url.absoluteString); return true }
 
 let d = TestDefaults.shared
 d.set(true, forKey: "setupDone"); d.set(false, forKey: "sound"); d.set(false, forKey: "dodge"); d.set(true, forKey: "claudeCodeOffered")
 if let t = ProcessInfo.processInfo.environment["DITES"] { d.set(Data(t.utf8), forKey: "limitsTold") }        // les limites déjà annoncées au lancement d'avant
+if let t = ProcessInfo.processInfo.environment["REVENU"] { d.set("1.31", forKey: "updatedTo"); d.set(t, forKey: "updateOld") }     // il sort d'une mise à jour, l'ancienne app est là
 d.set(60.0, forKey: "homeX"); d.set(60.0, forKey: "homeY")
 if ProcessInfo.processInfo.environment["ENCOCHE"] == "dedans" || ProcessInfo.processInfo.environment["DEDANS"] != nil { d.set(true, forKey: "inNotch") }
 Language.choice = .french
@@ -291,6 +294,7 @@ func run(_ c: [String]) -> Any {
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 80, y: 600), in: nil)
         return seen
+    case "maj": return ["raté": SelfUpdate.shared.trouble ?? "", "en_cours": SelfUpdate.shared.running, "lancé": launched] as [String: Any]
     case "opened": defer { opened = [] }; return opened      // ce que Bip aurait ouvert (terminal, page web)
     // MARK: ce que macOS lui dirait
     case "reduce": bot.tReduce(c[1] == "1"); return "ok"

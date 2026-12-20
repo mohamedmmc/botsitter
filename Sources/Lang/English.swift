@@ -61,6 +61,12 @@ struct English: Texts {
     let limitWeekShort = "Week"
     let limitWeekRing = "Week"
     func askHim(_ name: String) -> String { "Ask \(name)" }
+    let updateNow = "Update Botsitter"
+    let updating = "Updating…"
+    func updateHint(_ version: String, _ current: String) -> String { "Botsitter \(version) is out (you have \(current)). It downloads, checks and installs itself, then comes back: your settings and permissions are kept." }
+    func updatingSaid(_ version: String) -> String { "Switching to \(version), I'll be right back!" }
+    func updateFailed(_ version: String) -> String { "I couldn't update myself: nothing has changed. Right-click me › Download Botsitter \(version)." }
+    func updated(_ version: String) -> String { "I'm back, in \(version)! 🎉" }
     func newBip(_ version: String) -> String { "Download Botsitter \(version)…" }
     func newBipHint(_ current: String) -> String { "A new version is out (you have \(current)). Opens its page on GitHub: download Botsitter.dmg, then open “Install Botsitter”. Your settings are kept." }
     let checkUpdates = "Check for updates"
@@ -171,7 +177,8 @@ struct English: Texts {
     let screenAsk = "Allow me (Settings › Privacy & Security › Screen & System Audio Recording) to see if I'm in the way."
     let connectAsk = "Plug me into Claude Code: right-click me › Connect to Claude Code."
     let updateAsk = "My Claude Code connection is from an older me: right-click me › Update the Claude Code connection."
-    func newBipSaid(_ version: String) -> String { "Botsitter \(version) is out! Right-click me › Download Botsitter \(version)." }
+    func newBipSaid(_ version: String) -> String { "Botsitter \(version) is out! Right-click me › Update Botsitter." }
+    func newBipToGet(_ version: String) -> String { "Botsitter \(version) is out! Right-click me › Download Botsitter \(version)." }
     let connectedToClaude = "Plugged in! Your Claude sessions talk to me from their next message, even those already open."
     let claudeUpdated = "Up to date! Your Claude sessions use it from their next message."
     let disconnectedFromClaude = "Unplugged. Your Claude sessions don't talk to me anymore."

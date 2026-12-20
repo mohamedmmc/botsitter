@@ -331,7 +331,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             right = p.frame.minX - 4
         }
         if let v = Updates.shared.available {
-            pill(SetupPill(txt.newBip(v), kind: .primary, small: true) { [app] in app.openNewBip() }, txt.newBipHint(Updates.current))
+            let line = app.updateLine(v), p = SetupPill(line.title, kind: .primary, small: true) { [weak self] in
+                self?.app.update()
+                self?.build(animated: false)
+            }
+            p.isEnabled = line.on
+            pill(p, line.hint)
         }
         pill(SetupPill(txt.reportBug, kind: .plain, small: true) { [app] in app.reportBug() }, txt.reportBugHint)
         let version = SetupStyle.label(Variant.tagged ? Variant.label : "\(Variant.name) \(Updates.current)", font: .systemFont(ofSize: 11.5),

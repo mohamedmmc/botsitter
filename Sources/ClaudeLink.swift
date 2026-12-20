@@ -714,7 +714,7 @@ final class ClaudeLink {
             let pending = hook.missingEvents + hook.outdatedEvents.map { "\($0) (entrée à revoir)" } + (hook.scriptOutdated ? ["script"] : [])
             let models = Dictionary(self.bubbleModels.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             return [
-                "version": Variant.label,
+                "version": Variant.label, "mise_a_jour": SelfUpdate.shared.running ? "en cours" : SelfUpdate.shared.trouble.map { "ratée : " + $0 } ?? (SelfUpdate.shared.possible ? "possible" : "à la main"),
                 "claude_code": (hook.hooked ? "connecté" : "non connecté") + (self.isAlive ? ", vivant" : "")
                     + (hook.needsUpdate ? ", à mettre à jour (\(pending.joined(separator: ", ")))" : ""),
                 "mode": "\(self.overall)",

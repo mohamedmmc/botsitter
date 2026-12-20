@@ -61,6 +61,12 @@ struct French: Texts {
     let limitWeekShort = "Sem."
     let limitWeekRing = "Semaine"
     func askHim(_ name: String) -> String { "Demande à \(name)" }
+    let updateNow = "Mettre à jour Botsitter"
+    let updating = "Mise à jour…"
+    func updateHint(_ version: String, _ current: String) -> String { "Botsitter \(version) est sorti (tu as la \(current)). Il se télécharge, se vérifie, s'installe et revient tout seul : tes réglages et tes autorisations sont gardés." }
+    func updatingSaid(_ version: String) -> String { "Je passe en \(version), je reviens tout de suite !" }
+    func updateFailed(_ version: String) -> String { "Je n'ai pas pu me mettre à jour : rien n'a changé. Clic droit sur moi › Télécharger Botsitter \(version)." }
+    func updated(_ version: String) -> String { "Me revoilà, en \(version) ! 🎉" }
     func newBip(_ version: String) -> String { "Télécharger Botsitter \(version)…" }
     func newBipHint(_ current: String) -> String { "Une nouvelle version est sortie (tu as la \(current)). Ouvre sa page sur GitHub : télécharge Botsitter.dmg, puis ouvre « Install Botsitter ». Tes réglages sont gardés." }
     let checkUpdates = "Vérifier les mises à jour"
@@ -171,7 +177,8 @@ struct French: Texts {
     let screenAsk = "Autorise-moi (Réglages › Confidentialité et sécurité › Enregistrement de l'écran et de l'audio système) pour voir si je te gêne."
     let connectAsk = "Branche-moi sur Claude Code : clic droit sur moi › Connecter à Claude Code."
     let updateAsk = "Ma connexion à Claude Code date d'un ancien moi : clic droit sur moi › Mettre à jour la connexion à Claude Code."
-    func newBipSaid(_ version: String) -> String { "Botsitter \(version) est sorti ! Clic droit sur moi › Télécharger Botsitter \(version)." }
+    func newBipSaid(_ version: String) -> String { "Botsitter \(version) est sorti ! Clic droit sur moi › Mettre à jour Botsitter." }
+    func newBipToGet(_ version: String) -> String { "Botsitter \(version) est sorti ! Clic droit sur moi › Télécharger Botsitter \(version)." }
     let connectedToClaude = "Branché ! Tes sessions Claude me parlent dès leur prochain message, même celles déjà ouvertes."
     let claudeUpdated = "À jour ! Tes sessions Claude en profitent dès leur prochain message."
     let disconnectedFromClaude = "Débranché. Tes sessions Claude ne me parlent plus."

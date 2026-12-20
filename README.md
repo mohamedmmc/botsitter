@@ -40,6 +40,12 @@ Claude wants to run a command? Bip shows you which one. Click **Allow** or **Den
   </tr>
 </table>
 
+**Got a Mac with a notch?** Bip can live in there. Point at him and it opens: one character per session, and what each one is doing.
+
+<p align="center">
+  <img src="docs/images/en/encoche.webp" width="840" alt="The notch, open: four characters side by side, one per Claude session, with what each one is doing">
+</p>
+
 ## 🚀 Install in 3 steps
 
 ### 1. Paste this in Terminal

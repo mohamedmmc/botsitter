@@ -40,6 +40,12 @@ Claude veut lancer une commande ? Bip te montre laquelle. Clique sur **Autoriser
   </tr>
 </table>
 
+**Ton Mac a une encoche ?** Bip peut habiter dedans. Passe la souris sur lui et elle s'ouvre : un personnage par session, et ce que fait chacun.
+
+<p align="center">
+  <img src="docs/images/fr/encoche.webp" width="840" alt="L'encoche ouverte : quatre personnages côte à côte, un par session Claude, avec ce que fait chacun">
+</p>
+
 ## 🚀 L'installer en 3 étapes
 
 ### 1. Colle cette ligne dans le Terminal

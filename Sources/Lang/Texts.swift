@@ -112,6 +112,7 @@ protocol Texts {
     var automaticShort: String { get }          // language: the one macOS asks for
     var limitSessionShort: String { get }          // menu: the 5-hour limit, on one line with the week
     var limitWeekShort: String { get }             // and with a model's own limit too
+    var limitWeekRing: String { get }              // under its ring in the notch: 7 letters at most
     func askHim(_ name: String) -> String    // above Dance, Code, Talk
     func newBip(_ version: String) -> String         // menu: a newer Bip can be downloaded
     func newBipHint(_ current: String) -> String

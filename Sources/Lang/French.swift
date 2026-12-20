@@ -51,6 +51,7 @@ struct French: Texts {
     let automaticShort = "Automatique"
     let limitSessionShort = "5 h"
     let limitWeekShort = "Sem."
+    let limitWeekRing = "Semaine"
     func askHim(_ name: String) -> String { "Demande à \(name)" }
     func newBip(_ version: String) -> String { "Télécharger Botsitter \(version)…" }
     func newBipHint(_ current: String) -> String { "Une nouvelle version est sortie (tu as la \(current)). Ouvre sa page sur GitHub : télécharge Botsitter.dmg, puis ouvre « Install Botsitter ». Tes réglages sont gardés." }

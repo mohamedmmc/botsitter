@@ -1460,7 +1460,7 @@ final class Bot: NSObject {
             let name: String
             switch l.kind {
             case .session: name = txt.limitSessionShort
-            case .week: name = txt.limitWeek
+            case .week: name = txt.limitWeekRing
             case .model(let m): name = m
             }
             return .init(name: name, value: "\(l.percent)", share: Double(l.percent) / 100, percent: l.percent)

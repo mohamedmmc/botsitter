@@ -105,6 +105,7 @@ func run(_ c: [String]) -> Any {
                         "arc": stack.gathered, "mot": stack.tLabel.map { l in l.tInfo.merging(["id": l.model.id]) { $1 } } ?? [:]] as [String: Any]
     // MARK: la souris
     case "mouse": tMouse = CGPoint(x: Double(c[1])!, y: Double(c[2])!); return "ok"
+    case "press": tPressed = Int(c[1])!; return "ok"        // le bouton de la souris, tenu ou relâché
     case "hover":
         if let b = stack.tBubble(c[1]) { tMouse = b.window!.convertPoint(toScreen: b.convert(NSPoint(x: b.bounds.midX, y: b.bounds.midY), to: nil)) }
         return "ok"

@@ -739,6 +739,7 @@ final class ClaudeLink {
                 "bureau": self.bot.spaceState,
                 "esquive": self.bot.dodgeState,
                 "encoche": self.bot.notchState,
+                "ecran_verrouille": self.bot.lockState,
                 "boutons": BubbleStack.shown?.permissionButtons ?? [],
                 "boutons_choix": BubbleStack.shown?.choiceButtons ?? [],
                 "survol": BubbleStack.shown?.hoverState ?? [],

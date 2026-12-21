@@ -34,7 +34,7 @@ for lang, name in ((1, 'anglais'), (2, 'français')):
 bip('language', 0); check('langue automatique', saved('language') == 'auto'); bip('language', 2)
 
 story('les interrupteurs')
-for title, key, at in (("Se pousse s'il cache quelque chose", 'dodge', False), ('Au-dessus des fenêtres', 'onTop', True), ("Se balade sur l'écran", 'wander', False),
+for title, key, at in (("Se pousse s'il cache quelque chose", 'dodge', False), ('Au-dessus des fenêtres', 'onTop', True), ("Se balade sur l'écran", 'wander', False), ("Sur l'écran verrouillé", 'lockScreen', False),
                        ('Son quand Claude a besoin de toi', 'sound', False), ('Bip parle', 'bubbles', True)):
     s = bip.switch(title)
     if s is None and key == 'dodge': continue            # macOS 13 : il ne peut pas voir ce qu'il cache

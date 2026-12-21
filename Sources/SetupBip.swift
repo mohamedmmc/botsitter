@@ -10,6 +10,7 @@ enum SetupMood: Equatable {
     case love               // heart eyes and a wave: it worked
     case calm               // stands there, follows the pointer: the preferences
     case party              // dances under confetti: the end
+    case asleep             // sits and sleeps: the lock screen, with nothing going on
 
     /// The still picture of the same moment (previews, and a Mac without Metal).
     var art: SetupArt {
@@ -17,7 +18,7 @@ enum SetupMood: Equatable {
         case .hello, .busy: return .hello
         case .coding: return .claude
         case .asking: return .ask
-        case .love, .calm: return .love
+        case .love, .calm, .asleep: return .love
         case .party: return .party
         }
     }
@@ -28,6 +29,8 @@ enum SetupMood: Equatable {
 struct SetupBipDirector {
     let unit: CGFloat
     var reduceMotion = false
+    /// In the notch: no room over his head for a hop, nor around him for confetti.
+    var confined = false
     private(set) var mood = SetupMood.hello
     private var since: Double = 0                   // when this mood began
     private var lift: CGFloat = 0, liftV: CGFloat = 0
@@ -39,6 +42,12 @@ struct SetupBipDirector {
     static let enterTime = 1.1, enterFrom: CGFloat = 250
 
     init(unit: CGFloat) { self.unit = unit }
+
+    /// The frames a second that what he does needs: all of them for a hop, a dance, a wave or a change of pose, few asleep.
+    func pace(now: Double) -> Double {
+        if lift > 0 || liftV > 0 || mood == .party || mood == .hello || now - since < 1 { return 60 }
+        return mood == .asleep ? 15 : 30
+    }
 
     mutating func set(_ m: SetupMood, now: Double, hop: Bool) {
         guard m != mood else { return }
@@ -62,7 +71,7 @@ struct SetupBipDirector {
     }
 
     mutating func hop(_ strength: CGFloat) {
-        if !reduceMotion && lift < 0.5 { liftV = 26 * unit * strength }
+        if !reduceMotion && !confined && lift < 0.5 { liftV = 26 * unit * strength }
     }
 
     /// How far left of his place he still is while running in, in points.
@@ -139,7 +148,7 @@ struct SetupBipDirector {
             p.eyes = .wide
             let up: CGFloat = Int(now / 0.32) % 2 == 0 ? -2.2 : -1.6
             if side < 0 { p.leftArm = up } else { p.rightArm = up }
-            p.lookX = side * 0.7; p.lookY = -0.3
+            p.lookX = side * (confined ? 0.3 : 0.7); p.lookY = confined ? 0.6 : -0.3        // (up there, he looks down at you)
             (m.brows, m.mouth) = (.up, .smile)
         case .love:
             m.hearts = true; m.mouth = .grin
@@ -155,7 +164,11 @@ struct SetupBipDirector {
             p.rightArm = d < 2 ? 0.5 : -2
             p.legs = d % 2 + 1
             (m.brows, m.mouth) = (.soft, .grin)
-            m.confetti = k.truncatingRemainder(dividingBy: 6) < 5.9      // a new shower every 6 s
+            m.confetti = !confined && k.truncatingRemainder(dividingBy: 6) < 5.9      // a new shower every 6 s
+        case .asleep:
+            act = .sleep
+            p.crouch = true; p.eyes = .closed; p.lookX = 0; p.lookY = 0
+            p.leftArm = 0.5; p.rightArm = 0.5
         }
         if entering {
             act = .walk
@@ -178,7 +191,7 @@ struct SetupBipDirector {
         f.actTime = CGFloat(max(0, k))
         f.mood = m
         let moving = entering || run > 0 || lift > 0 || act != .idle || m.confetti || m.sweat
-        f.maxFps = moving ? 60 : 30
+        f.maxFps = act == .sleep ? 15 : moving ? 60 : 30
         return f
     }
 }
@@ -191,6 +204,14 @@ final class SetupLiveBip: NSView {
     private let unit: CGFloat, feetPad: CGFloat
     private var timer: Timer?
     private var occlusion: NSObjectProtocol?
+    /// Says when he moves, instead of what macOS thinks of his window (see `LockScene`).
+    var running: Bool? { didSet { wake() } }
+    /// For a long time on screen: only as many ticks as `SetupBipDirector.pace` asks for.
+    var sparing = false
+    private var rate = 60.0
+    var confined: Bool { get { director.confined } set { director.confined = newValue } }
+    var frames: Int { bip.framesPresented }
+    var mood: SetupMood { director.mood }
 
     init?(frame: NSRect, unit: CGFloat, feetPad: CGFloat, hero: Hero = .bip) {
         guard let b = Bip3D(hero) else { return nil }
@@ -255,15 +276,21 @@ final class SetupLiveBip: NSView {
         wake()
     }
 
-    private var seen: Bool { window.map { $0.occlusionState.contains(.visible) && !$0.isMiniaturized } ?? false }
+    private var seen: Bool { running ?? window.map { $0.occlusionState.contains(.visible) && !$0.isMiniaturized } ?? false }
 
     private func wake() {
         guard seen else { return stop() }
         guard timer == nil else { return }
-        let t = Timer(timeInterval: 1.0 / 60, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+        start()
+        tick()
+    }
+
+    private func start() {
+        timer?.invalidate()
+        let t = Timer(timeInterval: 1.0 / rate, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+        if sparing { t.tolerance = 0.12 / rate }
         RunLoop.main.add(t, forMode: .common)
         timer = t
-        tick()
     }
 
     private func stop() {
@@ -282,6 +309,9 @@ final class SetupLiveBip: NSView {
             bip.layer.frame.origin.x = dx
             CATransaction.commit()
         }
+        guard sparing else { return }
+        let pace = director.pace(now: now)
+        if pace != rate { rate = pace; start() }
     }
 
     /// The pointer, from his eyes (a little above the middle of his body).

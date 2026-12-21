@@ -48,6 +48,13 @@ struct English: Texts {
     let dodgeBlind = "It needs a permission: General › Permissions."
     let onTopNote = "Otherwise he lives on the desktop, behind your windows."
     let wanderNote = "Otherwise he stays in his corner."
+    let lockScreen = "On the lock screen"
+    let lockScreenNote = "With how many sessions, never their names."
+    func lockSessions(_ n: Int) -> String { n > 1 ? "\(n) sessions" : "1 session" }
+    func lockWaiting(_ n: Int) -> String { n > 1 ? "need you" : "needs you" }
+    func lockWorking(_ n: Int) -> String { "working" }
+    func lockDone(_ n: Int) -> String { "done" }
+    func lockFailed(_ n: Int) -> String { "failed" }
     let soundNote = "A permission, a question, a plan to approve."
     let quietNote = "His card still opens, without a sound."
     let limitAlert = "Warn before the limit"

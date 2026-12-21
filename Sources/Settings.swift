@@ -231,6 +231,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         ]))
         place(SettingsGroup(width: width, rows: [
             toggle(txt.talks(bot.hero.name), txt.talksNote, on: bot.bubblesEnabled) { [weak self] on in self?.app.setTalks(on) },
+            toggle(txt.lockScreen, txt.lockScreenNote, on: bot.onLockScreen) { [weak self] on in self?.bot.onLockScreen = on },
         ]), gap: 14)
         if bot.hasNotch {
             place(SettingsGroup(width: width, rows: [

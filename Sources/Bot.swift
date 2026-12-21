@@ -761,6 +761,7 @@ final class Bot: NSObject {
         }
         followScreens()
         followNotch()
+        followLock()
         if !inNotch { pos = clamp(pos, screen(for: anchor).visible) }
         resnapHome()
         placeWindow()
@@ -925,9 +926,13 @@ final class Bot: NSObject {
         if visit != nil { showUntil = min(actEnd, now + 15) }
     }
 
+    /// As last told, for the lock screen.
+    private var lastSessions: [BubbleModel] = []
+
     func updateSessions(_ models: [BubbleModel]) {
+        lastSessions = models
         // Nobody can see them: kept for when the screen is back, as they are then (see `setUnseen`).
-        if unseen { unseenSessions = models; return }
+        if unseen { unseenSessions = models; lockScene?.hear(models); return }
         stack.update(models)
         // A bubble that appears or changes state (finished, needs you): a glance its way.
         var states: [String: BubbleModel.State] = [:]
@@ -3036,19 +3041,61 @@ final class Bot: NSObject {
             (ws, NSWorkspace.screensDidWakeNotification, "écrans en veille", false),
             (ws, NSWorkspace.sessionDidResignActiveNotification, "autre session", true),
             (ws, NSWorkspace.sessionDidBecomeActiveNotification, "autre session", false),
-            (dist, Notification.Name("com.apple.screenIsLocked"), "écran verrouillé", true),
-            (dist, Notification.Name("com.apple.screenIsUnlocked"), "écran verrouillé", false),
+            (dist, Notification.Name("com.apple.screenIsLocked"), Self.lockedWhy, true),
+            (dist, Notification.Name("com.apple.screenIsUnlocked"), Self.lockedWhy, false),
         ]
         for (center, name, why, on) in pairs {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 self?.setUnseen(why, on)
                 self?.updateVideoWatch()
+                self?.followLock()
+            }
+        }
+        for (name, on) in [("didstart", true), ("willstop", false), ("didstop", false)] {
+            dist.addObserver(forName: Notification.Name("com.apple.screensaver." + name), object: nil, queue: .main) { [weak self] _ in
+                self?.screenSaver = on
+                self?.followLock()
             }
         }
         // Launched while the screen is locked (at login, say).
         if let d = CGSessionCopyCurrentDictionary() as? [String: Any], (d["CGSSessionScreenIsLocked"] as? Bool) == true {
-            setUnseen("écran verrouillé", true)
+            setUnseen(Self.lockedWhy, true)
+            followLock()
         }
+    }
+
+    // MARK: - On the lock screen
+
+    private static let lockedWhy = "écran verrouillé"
+    private var lockScene: LockScene?
+    /// The screen saver has the lock screen to itself.
+    private var screenSaver = false
+    /// Him and how many sessions, while the screen is locked (off until you ask: others see that screen).
+    var onLockScreen = UserDefaults.standard.bool(forKey: "lockScreen") {
+        didSet {
+            UserDefaults.standard.set(onLockScreen, forKey: "lockScreen")
+            followLock()
+        }
+    }
+
+    private func followLock() {
+        guard onLockScreen, unseenWhy.contains(Self.lockedWhy) else { lockScene?.end(); return }
+        guard !screenSaver, unseenWhy == [Self.lockedWhy] else { lockScene?.pause(); return }       // displays asleep, another user
+        if lockScene == nil { lockScene = LockScene() }
+        let place: LockPlace
+        if livesInNotch, var n = notch {
+            n.side = peekaboo?.home ?? n.side
+            place = .notch(n)
+        } else {
+            let s = screen(for: home ?? pos)
+            place = .corner(home.map { ScreenCorners.name(of: $0, on: s) } ?? "bas-droite", on: s.frame)
+        }
+        lockScene?.show(hero, unit: size, at: place, lastSessions)
+    }
+
+    /// For `GET /state`.
+    var lockState: [String: Any] {
+        ["option": onLockScreen, "economiseur": screenSaver].merging(lockScene?.state ?? ["a_l_ecran": false]) { a, _ in a }
     }
 
     private func setUnseen(_ why: String, _ on: Bool) {

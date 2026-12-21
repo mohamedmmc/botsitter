@@ -3077,18 +3077,25 @@ final class Bot: NSObject {
             followLock()
         }
     }
+    /// There, always in the notch, wherever he lives (on a Mac that has one). Off: he stays where he was.
+    var lockInNotch = UserDefaults.standard.object(forKey: "lockInNotch") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(lockInNotch, forKey: "lockInNotch")
+            followLock()
+        }
+    }
 
     private func followLock() {
         guard onLockScreen, unseenWhy.contains(Self.lockedWhy) else { lockScene?.end(); return }
         guard !screenSaver, unseenWhy == [Self.lockedWhy] else { lockScene?.pause(); return }       // displays asleep, another user
         if lockScene == nil { lockScene = LockScene() }
         let place: LockPlace
-        if livesInNotch, var n = notch {
-            n.side = peekaboo?.home ?? n.side
+        if livesInNotch || lockInNotch, var n = notch {
+            n.side = peekaboo?.home ?? (notchSide == .auto ? n.side : notchSide == .left ? -1 : 1)
             place = .notch(n)
         } else {
-            let s = screen(for: home ?? pos)
-            place = .corner(home.map { ScreenCorners.name(of: $0, on: s) } ?? "bas-droite", on: s.frame)
+            let at = roams ? pos : home ?? pos, s = screen(for: at)         // (roaming: the corner he was nearest)
+            place = .corner(ScreenCorners.name(of: at, on: s), on: s.frame)
         }
         lockScene?.show(hero, unit: size, at: place, lastSessions)
     }

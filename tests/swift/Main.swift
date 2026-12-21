@@ -283,7 +283,7 @@ func run(_ c: [String]) -> Any {
             }
     case "voice": return bot.tVoice
     case "dites": return String(decoding: d.data(forKey: "limitsTold") ?? Data(), as: UTF8.self)
-    case "saved": return TestDefaults.shared.string(forKey: c[1]) ?? ""
+    case "saved": return TestDefaults.shared.object(forKey: c[1]).map { "\($0)" } ?? ""
     case "menulive":            // le vrai menu, laissé ouvert : ses lignes à l'ouverture, puis après c[1] secondes
         let menu = delegate.tMenu()
         var seen: [[String]] = []

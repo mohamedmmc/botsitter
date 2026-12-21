@@ -50,6 +50,8 @@ struct French: Texts {
     let wanderNote = "Sinon il reste dans son coin."
     let lockScreen = "Sur l'écran verrouillé"
     let lockScreenNote = "Avec le nombre de sessions, jamais leur nom."
+    let lockInNotch = "Verrouillé, toujours dans l'encoche"
+    let lockInNotchNote = "Sinon il reste là où il était."
     func lockSessions(_ n: Int) -> String { n > 1 ? "\(n) sessions" : "1 session" }
     func lockWaiting(_ n: Int) -> String { n > 1 ? "t'attendent" : "t'attend" }
     func lockWorking(_ n: Int) -> String { "au travail" }

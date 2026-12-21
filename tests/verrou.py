@@ -50,4 +50,20 @@ check('la main levée, sans bond ni confettis', info()['humeur'].startswith('ask
 lock(1, 'veille'); check('écrans en veille : plus rien à l’écran', bool(until(lambda: info()['fenetres'] == 0, 2)), info()['fenetres']); p.kill(); hook(1, 'SessionEnd'); hook(2, 'Stop', last_assistant_message='Fini.'); time.sleep(.5); check('une nouvelle pendant la veille n’y change rien', info()['fenetres'] == 0)
 lock(0, 'veille'); check('l’écran revient : la languette dit ce qui s’est passé', bool(until(lambda: info()['languette'] == '1 session terminée', 3)) and info()['points'] == ['done'], (info()['languette'], info()['points']))
 lock(0); check('déverrouillé : plus rien', bool(until(lambda: info()['fenetres'] == 0 and not info()['en_3d'], 2)), info()['fenetres']); check('sur le bureau, il est toujours dans l’encoche', bip('notch')['dedans'] and bip('notch')['oreille'])
+IN = "Verrouillé, toujours dans l'encoche"; bip('switch', IN); bip('pageclose'); lock(); check('sans « toujours dans l’encoche » : il y vit, il y reste', until(lambda: info()['a_l_ecran'], 3) and info()['ou'] == 'encoche', info()['ou']); lock(0); bip.close()
+
+story('il vit dans un coin, sur un Mac à encoche'); bip = Bip(ENCOCHE='1'); bip.settled(); bip.far(); bip('spot', 2); until(lambda: bip('bot')['coin'] == 'en bas à gauche' and bip('bot')['act'] != 'walk', 6)
+def where(): lock(); until(lambda: info()['a_l_ecran'], 3); q = info(); return q['ou'], q
+def unlock(): lock(0); return until(lambda: info()['fenetres'] == 0, 2)
+home_ = lambda: (bip('bot')['coin'], bip('notch')['dedans'], bip('notch')['chez_lui']); before = home_()
+bip('switch', "Sur l'écran verrouillé"); bip('pageclose'); ou, q = where(); f = q['cadre']
+check('verrouillé : dans l’encoche, sans rien cocher', ou == 'encoche' and f[3] >= TOP and f[1] >= TOP - 40 and abs((f[0] + f[2]) / 2 - MID) < 140, (ou, f)); check('avec son oreille noire', len(q['oreille']) == 2, q['oreille'])
+hook(1, 'UserPromptSubmit', prompt=SECRET); check('et un point par session', bool(until(lambda: info()['points'] == ['work'], 5)), info()['points']); hook(1, 'SessionEnd')
+check('déverrouillé : plus rien là-haut', unlock()); check('sur le bureau, il n’a pas quitté son coin', home_() == before and before == ('en bas à gauche', False, False), home_())
+for i, side in ((1, -1), (2, 1)): bip('cote', i); bip('pageclose'); f = where()[1]['cadre']; check('à gauche de l’encoche si tu l’as choisi' if side < 0 else 'à droite de même', ((f[0] + f[2]) / 2 - MID) * side > 0, f); unlock()
+bip('switch', IN); bip('pageclose'); ou, q = where(); check('option décochée : il reste dans son coin', ou == 'bas-gauche' and q['cadre'][0] == X0 and q['oreille'] == [], (ou, q['cadre'], q['oreille'])); unlock()
+bip('spot', 1); until(lambda: bip('bot')['coin'] == 'en haut à droite' and bip('bot')['act'] != 'walk', 6); check('ou dans celui où tu l’as mis', where()[0] == 'haut-droite', info()['ou']); unlock()
+bip('switch', "Se balade sur l'écran"); bip('pageclose'); bip('drag', X0 + (X1 - X0) * .25, Y0 + (Y1 - Y0) * .3, .5); bip.far(); ou = where()[0]; b = bip('bot')
+check('en balade, posé en bas à gauche : le coin le plus proche', ou == 'bas-gauche' and b['x'] < MID, (ou, b['x'], b['y'])); unlock(); bip('switch', "Se balade sur l'écran")
+bip('switch', IN); bip('pageclose'); check('recochée : de nouveau dans l’encoche', where()[0] == 'encoche', info()['ou']); unlock()
 finish(bip)

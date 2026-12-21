@@ -50,6 +50,8 @@ struct English: Texts {
     let wanderNote = "Otherwise he stays in his corner."
     let lockScreen = "On the lock screen"
     let lockScreenNote = "With how many sessions, never their names."
+    let lockInNotch = "Always in the notch when locked"
+    let lockInNotchNote = "Otherwise he stays where he was."
     func lockSessions(_ n: Int) -> String { n > 1 ? "\(n) sessions" : "1 session" }
     func lockWaiting(_ n: Int) -> String { n > 1 ? "need you" : "needs you" }
     func lockWorking(_ n: Int) -> String { "working" }

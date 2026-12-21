@@ -76,7 +76,7 @@ def click(served, **env):
     """Installé en 1.31, GitHub annonce la 1.32 et sert ceci : il clique sur « Mettre à jour Botsitter »."""
     global bip, before
     make(APP, '1.31'); before = tree(); files.clear(); files.update(served); answer[:] = [release('v1.32'), 200]
-    bip = Bip(GITHUB=url, MAJ=f'http://127.0.0.1:{server.server_port}/releases/', CLE=PUBLIC, **env); until(lambda: bip.item('Mettre à jour Botsitter'), 8)
+    bip = Bip(GITHUB=url, MAJ=f'http://127.0.0.1:{server.server_port}/releases/', CLE=PUBLIC, **env); bip.settled(); until(lambda: bip.item('Mettre à jour Botsitter'), 8)      # (son bonjour dit : il ne couvre pas ce qui suit)
     r = bip('item', 'Mettre à jour Botsitter'); return until(lambda: (lambda m: m if m['raté'] or m['lancé'] else None)(bip('maj')), 20) if r == 'ok' else r
 good = image('bonne', '1.32'); served = {NOTE: (note('bonne', '1.32'), None), DMG: (good, None)}
 m = click(served); check('la nouvelle version est à sa place, et elle est lancée', [os.path.realpath(p) for p in m['lancé']] == [os.path.realpath(APP)] and version() == '1.32' and not m['raté'], m); check('il le dit avant', 'Je passe en 1.32' in bip('bot')['parole'], bip('bot')['parole'])
@@ -94,7 +94,7 @@ for name, why, served, env in (
         ('une autre app', 'app', {NOTE: (note('autre', '1.32'), None), DMG: (alien, None)}, {}), ('une version d’essai, faite depuis une branche', 'app', {NOTE: (note('branche', '1.32'), None), DMG: (branch, None)}, {}),
         ('un macOS trop ancien', 'macOS', {NOTE: (note('futur', '1.32'), None), DMG: (future, None)}, {}), ('la nouvelle ne démarre pas', 'launch', {NOTE: (note('bonne', '1.32'), None), DMG: (good, None)}, dict(LANCEMENT='raté'))):
     m = click(served, **env); ok = m['raté'] == why and tree() == before and not hidden() and not mounted()
-    check(name, ok and line(bip) == 'Télécharger Botsitter 1.32…' and 'rien n\'a changé' in bip('bot')['parole'], [m, line(bip), hidden()] if not ok else why); bip.close()
+    check(name, ok and line(bip) == 'Télécharger Botsitter 1.32…' and 'rien n\'a changé' in bip('bot')['parole'], [m, line(bip), hidden()] if not ok else why if 'rien n\'a changé' in bip('bot')['parole'] else bip('bot')['parole']); bip.close()
 os.chmod(HOME + '/Applications', 0o555)
 try: bip = Bip(GITHUB=url, MAJ='http://127.0.0.1:9/', CLE=PUBLIC); check('un dossier où il ne peut pas écrire : le téléchargement, comme avant', until(lambda: line(bip), 8) == 'Télécharger Botsitter 1.32…' and not bip.item('Mettre à jour Botsitter')); bip.close()
 finally: os.chmod(HOME + '/Applications', 0o755)

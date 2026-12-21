@@ -50,7 +50,7 @@ Puis « Lancer Botsitter » : Bip démarre pour la première fois, en vrai, et d
 
 Les images fixes de Bip (aperçus, Mac sans Metal) sont rendues par `build.sh` depuis la scène 3D (`setup-*.png` dans Resources, `Sources/SetupArt.swift`). Aperçu de toutes les pages, en français et en anglais, clair et sombre : `build.noindex/Botsitter.app/Contents/MacOS/Botsitter --setup-preview dossier`. Planche des mouvements de Bip dans l'installateur, image par image : `… --setup-bip planche.png`.
 
-Les personnages de l'encoche ouverte aussi (`team-*.heic`, `Sources/TeamArt.swift`) : cinq petites boucles chacun, une seconde environ, 1,1 Mo en tout, dessinées depuis les mêmes scènes 3D par quatre processus à la fois (`… --team dossier bip`), 7 s de plus à la compilation. Vivant, chacun coûterait environ 70 Mo et un accroc de 160 à 450 ms à sa première image ; en boucle, c'est macOS qui tourne les pages, et seul celui que tu regardes bouge.
+Les personnages de l'encoche ouverte aussi (`team-*.heic`, `Sources/TeamArt.swift`) : cinq petites boucles chacun, une seconde environ, et cinq scènes pour celui qui est seul (endormi, le bâillement joué une fois, la marche à 30 images/s, le regard levé, assis), 1,8 Mo en tout, dessinées depuis les mêmes scènes 3D par quatre processus à la fois (`… --team dossier bip`), une dizaine de secondes de plus à la compilation. Vivant, chacun coûterait environ 70 Mo et un accroc de 160 à 450 ms à sa première image ; en boucle, c'est macOS qui tourne les pages, et seul celui que tu regardes bouge.
 
 ### Essayer comme un client
 
@@ -83,8 +83,8 @@ Un Bip d'essai à part, fait du vrai code : son port, ses réglages en mémoire,
 - `sessions` : menu, trajets, cartes autorisées et refusées, écran verrouillé, balade.
 - `questions` : les questions de Claude sur la carte (un choix, plusieurs, tes propres mots, plusieurs questions). Avec `CLAVIER=1`, et toujours chez GitHub, elle vérifie aussi que le champ prend vraiment le clavier puis le rend : celui de ce Mac est pris une seconde.
 - `viens` : « Viens ici », la poursuite, le clic qui l'envoie dans un coin, le retour sans clic.
-- `encoche` : y aller et en revenir (menu, réglages, à la main, d'un clic), au lancement suivant, de quel côté selon la place dans la barre des menus. L'encoche est fausse, la même sur tous les Mac ; l'île des MacBook Pro de fin 2026 aussi.
-- `equipe` : l'encoche fermée (les points, l'ouverture qui attend une pause, le relais) et ouverte (un personnage par session, le détail de celle qu'on survole, les questions répondues là, lui qu'on en sort).
+- `encoche` : y aller et en revenir (menu, réglages, à la main, d'un clic), au lancement suivant, de quel côté selon la place dans la barre des menus, la cache-cache derrière la caméra (et quand il n'y joue pas). L'encoche est fausse, la même sur tous les Mac ; l'île des MacBook Pro de fin 2026 aussi.
+- `equipe` : l'encoche fermée (les points, l'ouverture qui attend une pause, le relais) et ouverte (un personnage par session, le détail de celle qu'on survole, les questions répondues là, lui qu'on en sort, et seul : sa sieste, son réveil, puis lui qui suit ta souris).
 - `cachette` : bulles en arc autour de lui, visible ou caché, cartes à côté de lui, coups d'œil, vidéo en plein écran.
 - `personnages` : le choix dans les réglages, et pour chacun sa taille, ses coins, ses cachettes, ses bulles et ses phrases.
 
@@ -131,6 +131,8 @@ Mesuré sur M3 Pro. Bip entier, écran verrouillé : 34 Mo, 0,1 % d'un cœur (0,
 Au repos, ses clignements étaient l'essentiel de ce que la 3D dessinait : chacun réveillait le pilote graphique, qui gardait alors une quarantaine de Mo de plus (mesuré : 120 Mo en clignant, 80 sans). Maintenant, dès qu'il est immobile depuis une seconde, ses yeux fermés sont dessinés une fois hors écran, par une seconde caméra qui voit des yeux fermés là où la première voit les yeux ouverts, et gardés en petite image posée sur ses yeux (la paupière). Un clignement ne fait plus que la montrer 0,13 s, sans rien dessiner : 74 Mo en moyenne au repos, aucune image 3D, et le même clignement à l'œil. Dès que quelque chose d'autre bouge, la paupière est oubliée et il cligne en 3D comme avant. `rendu.clignements_sans_3d` de `/state` les compte.
 
 Les autres personnages suivent les mêmes règles : rien n'est dessiné quand rien de leur corps ne bouge, flotter ne redessine rien (macOS déplace l'image), et ce qui peut durer (une commande, Claude qui t'attend) vient par petites touches espacées. Mesuré sur l'app installée pendant que Claude travaille, l'esquive coupée : Bip 1,9 % d'un cœur, Omega 2,9 %, Ronin 3,1 %, Rivet 3,5 %. La 3D seule, sur un banc d'essai : au repos, autant que Bip (1 ms de processeur par seconde) ; endormis, aucune image.
+
+Dans l'encoche, la cache-cache coûte environ 15 % d'un cœur pendant ses 3,2 s, toutes les 3 à 6 minutes : moins de 0,2 % en moyenne ; au repos, rien de plus (0,5 à 0,85 %, contre 0,95 avant). Ouverte, sans session, il ne coûte rien de plus immobile (0,7 à 1,2 %) et environ 4 % pendant qu'il te suit sans arrêt (mesuré sur le Bip d'essai).
 
 Une bulle réduite en pastille ne touche son verre (teinte, arrondi, texte) que quand ce qu'elle montre change vraiment : une session qui enchaîne les outils ne le fait pas recalculer (compteurs dans `verre` de `/state` ; `matiere` : passages du flou au verre).
 

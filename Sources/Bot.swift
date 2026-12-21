@@ -300,6 +300,10 @@ final class Bot: NSObject {
     private var dragStart = CGPoint.zero
 
     private var timer: Timer?
+    /// While he moves: the screen's own beat, so that each step of his is on screen for as long as the others.
+    private var beat: AnyObject?
+    /// The screen stopped calling: a timer until then.
+    private var noBeatUntil: Double = 0
     private var lastTick: Double = 0
     /// Seconds since the tick before this one.
     private var tickGap: Double = 0
@@ -431,6 +435,11 @@ final class Bot: NSObject {
     private var stand = Stand(side: UserDefaults.standard.string(forKey: "notchSide") == "left" ? -1 : 1)
     /// One goes behind the notch, then the next one comes out: never two, and never across it.
     private var swap: (to: Stand, start: Double, leaving: Bool)?
+    /// Hide-and-seek, now and then at rest: he runs behind the camera, peeks out at the other side (surprised, then happy,
+    /// a wave), and runs back home. The other side is covered less than 2 s, and only if nothing is there.
+    private enum Peekaboo: String { case hide, cross, peek, back, home, out }
+    private var peekaboo: (phase: Peekaboo, start: Double, home: CGFloat)?
+    private var nextPeekaboo = CACurrentMediaTime() + .random(in: 180...360)
     /// Where the menu bar leaves room for him, as last seen; and when he looks at it again.
     private var freeSide: Stand?
     private var lookBesideAt = Double.infinity
@@ -446,8 +455,8 @@ final class Bot: NSObject {
         mutating func go(_ p: Phase, _ now: Double) { phase = p; since = now }
     }
     private var beam: Beam?
-    /// Hopping into it, from where he was let go.
-    private var leapIn: (from: CGPoint, shrink: CGFloat, start: Double)?
+    /// His hop into the notch: from where you let go, at the speed your hand had, over `span` seconds, `arc` points up.
+    private var leapIn: (from: CGPoint, shrink: CGFloat, start: Double, push: CGPoint, span: Double, arc: CGFloat)?
     /// Out of it, on his way back to his size.
     private var growing: (from: CGFloat, start: Double)?
     /// The notch opened (see `NotchTeam`): the whole team, or the one who waits for you; whose detail it shows.
@@ -456,7 +465,11 @@ final class Bot: NSObject {
         var aim: (id: String, since: Double)? = nil, off: Double? = nil      // the pointer on another one, or off the card
         /// Under your pointer, at once; by itself, you were not expecting it: softly, that many times longer.
         var slow = 1.0
+        /// Him alone: asleep when it opened (he wakes up in it, then walks after your pointer), or stretching already.
+        var nap = TeamMember.Nap.awake
     }
+    /// Him alone in the opened notch, walking after your pointer: 60 ticks a second while he does (see `tick`).
+    private var teamWalks = false
     private var opened: Opened?
     private let team = NotchTeam()
     private var cast = Cast()
@@ -629,10 +642,27 @@ final class Bot: NSObject {
     /// 60 ticks a second while Bip moves, 30 when he is calm (his calm frames are capped at 30 anyway),
     /// 15 when he is calm and nothing is near him or on show (see the end of `tick`).
     private func setTickRate(_ hz: Double) {
-        guard hz != tickHz || timer == nil else { return }
+        guard hz != tickHz || (timer == nil && beat == nil) else { return }
         tickHz = hz
         timer?.invalidate()
-        let t = Timer(timeInterval: 1.0 / hz, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+        timer = nil
+        if #available(macOS 14.0, *) { (beat as? CADisplayLink)?.invalidate() }
+        beat = nil
+        // A timer at 60 Hz falls anywhere between two refreshes of the screen (120 Hz here): a step of his then stayed
+        // 8 ms on screen, the next one 25, and he jerked along. In time with the screen, every step lasts as long.
+        if hz >= 50, CACurrentMediaTime() >= noBeatUntil, #available(macOS 14.0, *) {
+            let l = view.displayLink(target: self, selector: #selector(onBeat(_:)))
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: Float(hz), preferred: Float(hz))
+            l.add(to: .main, forMode: .common)
+            beat = l
+            // Should the screen stop calling (his window off it), he goes on all the same: a step a tenth of a second.
+            let t = Timer(timeInterval: 0.1, target: self, selector: #selector(onBackup), userInfo: nil, repeats: true)
+            t.tolerance = 0.02
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+            return
+        }
+        let t = Timer(timeInterval: 1.0 / hz, target: self, selector: #selector(onTimer), userInfo: nil, repeats: true)
         // The slower he ticks, the more room macOS has to wake him along with something else: a tenth of the
         // period or so, and half a second when nobody sees him (what brings him back is a notice, not a tick).
         t.tolerance = hz > 40 ? 0.002 : hz > 20 ? 0.004 : hz > 10 ? 0.008 : hz > 1 ? 0.025 : 0.5
@@ -1294,9 +1324,18 @@ final class Bot: NSObject {
             if k >= 1 { growing = nil }
         }
         if let l = leapIn, let n = notch {
-            let k = CGFloat(min(1, (now - l.start) / 0.34)), e = k * k * (3 - 2 * k), to = n.feet(build)
-            pos = CGPoint(x: l.from.x + (to.x - l.from.x) * e, y: l.from.y + (to.y - l.from.y) * e + sin(.pi * k) * 14)
+            // On from your hand at its speed, slowing down to land (a cubic curve: no jolt as you let go, none on arrival),
+            // and a bump that leaves and lands flat.
+            let k = CGFloat(min(1, (now - l.start) / l.span)), e = k * k * (3 - 2 * k), to = n.feet(build)
+            let a = 2 * k * k * k - 3 * k * k + 1, b = k * k * k - 2 * k * k + k, bump = 16 * k * k * (1 - k) * (1 - k) * l.arc
+            pos = CGPoint(x: a * l.from.x + b * l.push.x + (1 - a) * to.x, y: a * l.from.y + b * l.push.y + (1 - a) * to.y + bump)
             shrink = l.shrink + (n.unit(build) / size - l.shrink) * e
+            if let t = view.debugTag {          // there is no room for it up there: it goes on the way
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                t.opacity = Float(1 - e)
+                CATransaction.commit()
+            }
             guard k >= 1 else { return false }
             leapIn = nil
             settleInNotch()
@@ -1356,26 +1395,35 @@ final class Bot: NSObject {
         growing = nil
         inNotch = true
         livesInNotch = true
-        shrink = 1
         standAlone()
         updateScrollWatch()
-        relayout()
+        relayout(shrink: 1)
         updateLevel()
         lookBeside(after: 0.5)
         hearLimits()
     }
 
-    /// Let go near it, or sent there: he hops in, getting smaller on the way. False where there is none.
+    /// Let go near it (`speed`: how fast your hand was going), or sent there: he hops in, getting smaller on the way.
+    /// False where there is none.
     @discardableResult
-    private func hopIn(_ now: Double) -> Bool {
-        guard notch != nil, !inNotch, beam == nil else { return false }
+    private func hopIn(_ now: Double, speed: CGPoint = .zero) -> Bool {
+        guard let n = notch, !inNotch, beam == nil else { return false }
         leaveHidingPlace()
         growing = nil
         openEar()
+        bubble = nil                    // what he was saying in your hand stays there: up there he is alone
         if act != .alert { start(.idle, now, 1.8) }
         guard !reduceMotion else { settleInNotch(); return true }
         jumpH = 0; jumpV = 0
-        leapIn = (pos, shrink, now)
+        let to = n.feet(build), d = CGPoint(x: to.x - pos.x, y: to.y - pos.y), far = max(1, hypot(d.x, d.y))
+        // Only what your hand gave him towards the notch, and never so much that he would go past it: thrown hard, he
+        // gets there sooner, at your hand's speed (with the time a gentle drop takes, he braked hard as you let go).
+        let along = max(0, (speed.x * d.x + speed.y * d.y) / far)
+        let span = min(0.2 + min(0.16, Double(far) / 600), max(0.12, Double(2.5 * far / max(1, along))))
+        let towards = min(2.5 * far, along * CGFloat(span))
+        let end = n.unit(build) / size, head = build.head * unit * max(shrink, end)
+        let room = screen(for: to).frame.maxY - 1 - max(pos.y, to.y) - head        // his head never past the top of the screen
+        leapIn = (pos, shrink, now, CGPoint(x: d.x / far * towards, y: d.y / far * towards), span, max(0, min(14, far / 4, room)))
         updateLevel()
         return true
     }
@@ -1394,9 +1442,7 @@ final class Bot: NSObject {
         let small = unit / size, at = pos
         inNotch = false
         standAlone()
-        relayout()
-        pos = at
-        shrink = small
+        relayout(shrink: small, at: at)
         if running {
             growing = (small, now)
             ear.close(animated: !reduceMotion)
@@ -1509,7 +1555,7 @@ final class Bot: NSObject {
     /// Each tick, in the notch: at the side where he covers nothing, or behind it if there is none; and when a session asks
     /// for you, its own character takes his place. Nothing moves while it is open, nor from side to side under your pointer.
     private func updateStand(_ now: Double) {
-        guard inNotch, let n = notch, beam == nil, leapIn == nil, !isDragging, !unseen else { return }
+        guard inNotch, let n = notch, beam == nil, leapIn == nil, !isDragging, !unseen else { endPeekaboo(place: false); return }
         if opened == nil { cast.update(stack.order, lead: wantedHero, held: false) }
         updateMarks()
         if now >= lookBesideAt, swap == nil, opened == nil, let s = NSScreen.screens.first(where: { $0.frame.intersects(n.notch) }) {
@@ -1522,6 +1568,7 @@ final class Bot: NSObject {
                 self.freeSide = free.right >= need ? Stand(side: 1) : free.left.map { $0 >= need } ?? true ? Stand(side: -1) : Stand(side: self.stand.side, who: .nobody)
             }
         }
+        if peekaboo != nil || mayPeekaboo(now) { playPeekaboo(now); return }
         if swap == nil {
             let want = wantedStand(), relay = want.side == stand.side && want.who != .nobody && stand.who != .nobody
             guard want != stand, opened == nil, !menuUp, !mouseIsDown,
@@ -1554,6 +1601,70 @@ final class Bot: NSObject {
             guest.raise(h, unit: n.unit(h.build), feet: CGPoint(x: (container.bounds.width / 2).rounded(), y: areaY + feetPad), moving: !reduceMotion)
             forgetTeam()
         } else { guest.leave() }
+    }
+
+    /// Time for hide-and-seek: at rest, every 3 to 6 minutes, with you at the Mac but your pointer away, nothing asking for
+    /// you, and the other side free of menus (or unknown: no screen recording permission).
+    private func mayPeekaboo(_ now: Double) -> Bool {
+        guard now >= nextPeekaboo, let n = notch else { return false }
+        let other: CGFloat = -stand.side, need = n.ear(build, marks: ear.marks.width).width
+        let free = freeSeen.map { other > 0 ? $0.right >= need : $0.left.map { $0 >= need } ?? true } ?? true
+        let calm = [.idle, .look, .think].contains(act) && feeling == nil && swap == nil && opened == nil && knocking == nil && stand == wantedStand() && stand.who == .him
+            && stack.waitingIDs.isEmpty && !reduceMotion && !dozing && !menuUp && !mouseIsDown && !filmAway
+            && userIdle(now) < 60 && !spriteRect.union(n.notch).insetBy(dx: -160, dy: -80).contains(mouse)
+        guard calm, free else {
+            nextPeekaboo = now + 20             // another try soon
+            return false
+        }
+        nextPeekaboo = now + .random(in: 180...360)
+        peekaboo = (.hide, now, stand.side)
+        ear.close(animated: true)
+        start(.idle, now, 4)
+        return true
+    }
+
+    /// Each tick of hide-and-seek: where he is, and his black beside the notch.
+    private func playPeekaboo(_ now: Double) {
+        guard var p = peekaboo else { return }
+        let lasts: [Peekaboo: Double] = [.hide: 0.3, .cross: 0.22, .peek: 1.75, .back: 0.24, .home: 0.18, .out: 0.34]
+        let t = now - p.start, k = CGFloat(min(1, t / lasts[p.phase]!))
+        func next(_ to: Peekaboo) { p = (to, now, p.home); peekaboo = p }
+        switch p.phase {
+        case .hide:
+            standAt(1 - k * k)
+            if k >= 1 { next(.cross); notch?.side = -p.home }
+        case .cross:
+            standAt(0)
+            if k >= 1 { next(.peek); openEar() }
+        case .peek:
+            // Out a little more than half, in 0.3 s; a moment of surprise; then happy, a wave; and back in.
+            let o = CGFloat(min(1, t / 0.3)), e = 1 - (1 - o) * (1 - o)
+            standAt(0.6 * e)
+            if t >= 0.5, act != .wave, t < 1.4 { start(.wave, now, 1.3) }
+            if k >= 1 { next(.back); ear.close(animated: true); start(.idle, now, 2) }
+        case .back:
+            standAt(0.6 * (1 - k * k))
+            if k >= 1 { next(.home); notch?.side = p.home }
+        case .home:
+            standAt(0)
+            if k >= 1 { next(.out); openEar() }
+        case .out:
+            let b = k - 1
+            standAt(1 + 2.1 * b * b * b + 1.1 * b * b)          // a little too far, then back, as when he changes side
+            if k >= 1 { peekaboo = nil; standAt(1) }
+        }
+    }
+
+    /// Hide-and-seek stopped short: at home at once (the notch opens from there), or only his side back (he is taken, he
+    /// leaves the notch).
+    private func endPeekaboo(place: Bool = true) {
+        guard let p = peekaboo else { return }
+        peekaboo = nil
+        notch?.side = p.home
+        if act == .wave { start(.idle, CACurrentMediaTime(), 1) }
+        guard place else { return }
+        standAt(1)
+        openEar()
     }
 
     /// Their pictures (2 MB each) stay a minute, for next time.
@@ -1607,9 +1718,16 @@ final class Bot: NSObject {
             if !at { shut = false }
             knocking = at && !shut && !pressed && !mouseIsDown && !menuUp ? knocking ?? now : nil
             if let k = knocking, now - k > 0.15 {
+                endPeekaboo()
                 opened = Opened(all: true, since: now, inside: now)
                 ClaudeUsage.shared.refresh {}
-            } else if !asks.isEmpty, !menuUp, mayDrop(asks, now), swap == nil, stand == wantedStand(), stand.guest == nil || now - guestSince > 0.6 {      // (time to see who comes)
+                // Asleep in his ear: your pointer came to see him. He wakes up in the opened notch, where you see it; and
+                // here too, quietly, to be awake once it closes.
+                if act == .sleep || act == .stretch {
+                    opened?.nap = act == .sleep ? .asleep : .waking
+                    if act == .sleep { start(.idle, now, 3) }
+                }
+            } else if !asks.isEmpty, !menuUp, mayDrop(asks, now), swap == nil, peekaboo == nil, stand == wantedStand(), stand.guest == nil || now - guestSince > 0.6 {      // (time to see who comes)
                 opened = Opened(all: false, since: now, inside: now, slow: 1.6)
             } else { return }
             knocking = nil
@@ -1688,7 +1806,7 @@ final class Bot: NSObject {
     private func showTeam(_ now: Double) {
         guard let o = opened, let n = notch else { return }
         let p = teamPlan(o, n, card: stack.soloSize.height), pixel = style == .pixel
-        let members = cast.order.isEmpty ? [TeamMember(alone: wantedHero, pixel: pixel)]
+        let members = cast.order.isEmpty ? [TeamMember(alone: wantedHero, pixel: pixel, nap: reduceMotion ? .awake : o.nap, roams: !reduceMotion)]
             : cast.order.compactMap { id in stack.model(id).map { TeamMember($0, cast.roles[id] ?? wantedHero, pixel: pixel) } }
         let first = members.first { $0.hero == (stand.guest ?? wantedHero) && p.cells[$0.id] != nil }, b = standing ?? build
         team.show(n, ear: earRect.width, p, members, chosen: o.chosen, extra: stack.extra, o.all ? figures(o.chosen) : [],
@@ -1703,7 +1821,15 @@ final class Bot: NSObject {
         }
         let mine = team.frame.contains(mouse) && !bubbleHovered
         if team.window.ignoresMouseEvents == mine { team.window.ignoresMouseEvents = !mine }
+        // Alone, he walks to under your pointer, wherever it is across the notch.
+        if let c = team.cells[""], let w = c.window {
+            let f = team.frame.insetBy(dx: -40, dy: -40)
+            let aim = f.contains(mouse) ? c.convert(w.convertPoint(fromScreen: mouse), from: nil).x : nil
+            teamWalks = c.roam(aim: aim, now: now, dt: now - teamTick)
+        } else { teamWalks = false }
+        teamTick = now
     }
+    private var teamTick = 0.0
 
     private func closeTeam(animated: Bool = true) {
         knocking = nil
@@ -1716,6 +1842,7 @@ final class Bot: NSObject {
         // The one who had taken his place went in with the others: he comes back himself.
         if stand.guest != nil { comeOutOfNotch(Stand(side: stand.side), CACurrentMediaTime()) }
         team.close(ear: earRect.width, animated: animated && !reduceMotion)
+        teamWalks = false
         lastMoving = CACurrentMediaTime()
         lastSig = nil
         forgetTeam()
@@ -1739,18 +1866,24 @@ final class Bot: NSObject {
 
     private func applyShrink() {
         guard let root = view.layer else { return }
-        // Around his feet: the layer's own sublayer transform is around its middle.
-        let y = (areaY + feetPad - view.bounds.height / 2) * (1 - shrink)
+        // Around his feet. A sublayer transform works from the layer's anchor point, which AppKit puts at the bottom left
+        // corner of a view's layer: around there, he slid off towards that corner of his wide window, out of the screen.
+        let a = root.anchorPoint, b = root.bounds
+        let feet = CGPoint(x: b.width * (0.5 - a.x), y: areaY + feetPad - b.height * a.y)
+        var t = CATransform3DIdentity
+        t.m11 = shrink; t.m22 = shrink
+        t.m41 = feet.x * (1 - shrink); t.m42 = feet.y * (1 - shrink)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        root.sublayerTransform = shrink == 1 ? CATransform3DIdentity : CATransform3DScale(CATransform3DMakeTranslation(0, y, 0), shrink, shrink, 1)
+        root.sublayerTransform = shrink == 1 ? CATransform3DIdentity : t
         CATransaction.commit()
     }
 
     /// For `GET /state`.
     var notchState: [String: Any] {
         ["encoche": notch.map { "\(Int($0.notch.width)) × \(Int($0.notch.height)) pt" } ?? "aucune sur ces écrans", "dedans": inNotch, "chez_lui": livesInNotch,
-         "oreille_pt": ear.isOpen ? Int(spriteRect.width) : 0, "cote": stand.side > 0 ? "droite" : "gauche", "cote_choisi": notchSide.rawValue,
+         "oreille_pt": ear.isOpen ? Int(spriteRect.width) : 0, "cote": stand.side > 0 ? "droite" : "gauche",
+         "cachecache": peekaboo?.phase.rawValue ?? "", "cote_oreille": (notch?.side ?? 1) > 0 ? "droite" : "gauche", "cote_choisi": notchSide.rawValue,
          "debout": !inNotch ? "" : stand.who == .nobody ? "personne" : stand.guest?.rawValue ?? wantedHero.rawValue, "derriere": inNotch && stand.who == .nobody, "change": swap != nil || lookBesideAt < .infinity, "place_libre_pt": freeSeen.map { ["droite": Double($0.right), "gauche": $0.left.map(Double.init) ?? -1] } ?? [:],
          "languette": tongue.saying, "anneau": ear.isOpen ? ear.marks.ring ?? 0 : 0, "points": ear.isOpen ? ear.marks.dots.map(\.rawValue) : [], "attend_une_pause": opened == nil && asked != nil, "ecran": NotchSpot.described ?? "", "pas_de_grille_pt": Double(unit), "en_route": beam != nil ? "téléportation" : leapIn != nil ? "d'un bond" : "non",
          "ouverte": opened.map { $0.all ? "toute l'équipe" : "sur celle qui t'attend" } ?? "non", "detail": opened?.chosen ?? "",
@@ -2537,17 +2670,20 @@ final class Bot: NSObject {
         return NSRect(x: pos.x - build.half * unit, y: pos.y + jumpH, width: 2 * build.half * unit, height: (9 + build.up) * unit)
     }
 
-    private func relayout() {
+    /// Everything laid out again for his size (`shrink`, `at`: how small he shows and where, from that very frame).
+    private func relayout(shrink small: CGFloat? = nil, at: CGPoint? = nil) {
         closeTeam()
+        let was = unit
         unit = inNotch ? notch?.unit(build) ?? size : size
-        let s = winSize
-        window.setContentSize(s)
+        let s = winSize                             // the window itself takes it in `placeWindow`, along with its place
         container.frame = NSRect(origin: .zero, size: s)
         view.frame = container.bounds
         stack.frame = container.bounds
         layout3D()
         resnapHome()                                 // his corner depends on his size
-        if hiding, let h = hide {
+        if let p = at {
+            pos = p
+        } else if hiding, let h = hide {
             slide = nil
             pos = hidePoint(h, peek: peekOut)       // how far he shows depends on his size
         } else if inNotch, let n = notch {
@@ -2558,7 +2694,12 @@ final class Bot: NSObject {
             pos = clamp(pos, screen(for: anchor).visible)
         }
         view.debugTag?.isHidden = inNotch           // no room for it there: the menu bar says it
+        if !inNotch, leapIn == nil { view.debugTag?.opacity = 1 }
         resetImages()
+        // His new size, then the window: moving it sends the screen what is there so far, and without his frame drawn
+        // at that size he flashed big or tiny for a refresh as he landed in the notch or left it.
+        if let k = small { shrink = k }
+        if unit != was, begun { update3D(max(CACurrentMediaTime(), last3D)); bip3D?.presentNow() }       // (ticks run a frame ahead)
         placeWindow()
     }
 
@@ -2624,9 +2765,11 @@ final class Bot: NSObject {
     private func placeWindow() {
         let s = winSize
         let o = NSPoint(x: (pos.x - s.width / 2).rounded(), y: (pos.y - feetPad - areaY).rounded())
-        guard window.frame.origin != o else { return }
+        guard window.frame.origin != o || window.frame.size != s else { return }
         let vf = screen(for: anchor).visible, below = roomBelow, y = columnY(vf, below)
-        window.setFrameOrigin(o)
+        // Its size and its place in one go: in two, the screen showed one frame of him squeezed into his new window
+        // at its old place (he flashed tiny as he landed in the notch).
+        if window.frame.size != s { window.setFrame(NSRect(origin: o, size: s), display: false) } else { window.setFrameOrigin(o) }
         // Past the bottom or the top edge, they stop there while he goes on: still on the screen, in the same step.
         let dy = columnY(vf, below) - y
         if dy != 0 { stack.shift(dy) }
@@ -2689,8 +2832,22 @@ final class Bot: NSObject {
 
     // MARK: - Loop
 
-    @objc private func tick() {
+    /// Each refresh of the screen while he moves: where he is when this frame shows, not when it is computed.
+    @available(macOS 14.0, *)
+    @objc private func onBeat(_ l: CADisplayLink) { tick(at: max(CACurrentMediaTime(), l.targetTimestamp)) }
+
+    @objc private func onTimer() { tick(at: CACurrentMediaTime()) }
+
+    @objc private func onBackup() {
         let now = CACurrentMediaTime()
+        guard now - lastTick > 0.05 else { return }
+        noBeatUntil = now + 5               // a timer as before, for a while
+        tickHz = 0
+        setTickRate(60)
+        tick(at: now)
+    }
+
+    private func tick(at now: Double) {
         tickGap = now - lastTick
         let dt = CGFloat(min(tickHz < 20 ? 0.08 : 0.05, max(0, tickGap)))
         lastTick = now
@@ -2853,9 +3010,9 @@ final class Bot: NSObject {
         // (60 ticks a second from 160 points away, so the fade starts on time). A text selection, a window
         // dragged at the other end of the screen leave his loop as it was.
         let moving = act == .walk || act == .dragged || act == .dance || act == .wave || act == .stretch || act == .oops
-            || slide != nil || jumpH > 0 || (opened.map { now - $0.since < 0.3 * $0.slow } ?? false) || beam != nil || leapIn != nil || growing != nil || swap != nil || isDragging || mouseIsDown || (pressed && pointerNear)
+            || slide != nil || jumpH > 0 || (opened.map { now - $0.since < 0.3 * $0.slow } ?? false) || beam != nil || leapIn != nil || growing != nil || swap != nil || peekaboo != nil || isDragging || mouseIsDown || (pressed && pointerNear)
             || abs(winAlpha - fade) > 0.01 || bodyAlpha != bodyFade
-            || deskRun != nil || lookUp != lookUpTarget || feeling == .party || feeling == .dizzy || dizzyFromDrag || stack.gliding
+            || deskRun != nil || lookUp != lookUpTarget || feeling == .party || feeling == .dizzy || dizzyFromDrag || stack.gliding || teamWalks
         if moving { lastMoving = now }
         // Calm, with the pointer away from him and nothing on show, 15 ticks a second keep his breathing and
         // gaze smooth. Back to 30 as the pointer comes near (it is still 160 points away), while his speech
@@ -2933,7 +3090,7 @@ final class Bot: NSObject {
     private func update3D(_ now: Double) {
         guard let b = bip3D else { return }
         let mood = face3D(now)
-        let busy = act == .walk || act == .dragged || act == .dance || act == .wave || act == .stretch || act == .oops
+        let busy = act == .walk || act == .dragged || act == .dance || act == .wave || act == .stretch || act == .oops || peekaboo != nil
             || (slide != nil && !hiding) || jumpH > 0 || deskRun != nil || lookUp != lookUpTarget || mood.confetti || mood.dizzy
         let cap: Double = busy ? 60 : (act == .sleep ? 15 : 30)
         let dt = CGFloat(min(0.1, now - last3D))
@@ -2954,7 +3111,27 @@ final class Bot: NSObject {
         f.cheer = act == .code && now < cheerUntil
         f.sway = pointerNear
         f.blinkOf = pose.eyes == .closed ? blinkOf : nil
+        if let p = peekaboo { peekabooPose(&f, p, now) }
         b.update(f)
+    }
+
+    /// Hide-and-seek: he runs behind the camera and back, sideways; out at the other side, surprised for a moment.
+    private func peekabooPose(_ f: inout Bip3DFrame, _ p: (phase: Peekaboo, start: Double, home: CGFloat), _ now: Double) {
+        let t = now - p.start
+        switch p.phase {
+        case .hide, .back, .out:
+            f.act = .walk
+            f.running = p.phase != .out
+            f.stride = 1
+            // In, towards the notch; out, away from it (his side then: home, or the other one while he peeks).
+            f.walkDirX = p.phase == .hide ? -p.home : p.home
+        case .peek where t < 0.5:
+            f.pose.eyes = .wide
+            f.pose.lookX = -p.home * 0.7
+            f.mood.brows = .up
+            f.mood.mouth = .o
+        default: break
+        }
     }
 
     /// What his 3D face shows: brows and a mouth for what he is doing, and the feeling of the moment.
@@ -3460,7 +3637,8 @@ final class Bot: NSObject {
             // Nobody to wake up for (you are away, or the screen is locked or dark): the nap goes on, quietly,
             // until you are back (see `cameBack`). Nothing that happens on the lock screen wakes him.
             if now > actEnd, unseen || idle >= Self.awayAfter { wakeOnAnyInput = true; actEnd = now + 3600 }
-            let near = !unseen && hypot(mouse.x - pos.x, mouse.y - (pos.y + 4 * unit)) < 140
+            // (In the notch, your pointer near him opens it, and he wakes up in there: see `updateTeam`.)
+            let near = !unseen && !inNotch && hypot(mouse.x - pos.x, mouse.y - (pos.y + 4 * unit)) < 140
             // Any input since he last looked, so that a single key wakes him. From 15 ticks a second up, 0.3 s
             // covers it (macOS's counters are read at most every 0.2 s: `userIdle`); dozing, at 4, the last tick
             // may be 0.25 s ago or more.
@@ -4230,7 +4408,10 @@ final class Bot: NSObject {
             let m = NSEvent.mouseLocation, scr = screen(for: m)
             if let n = notch, n.distance(m) < NotchSpot.near {
                 dizzyFromDrag = false
-                hopIn(now)
+                // The speed your hand still had: none once it has held still a moment. (At the speed it had before it
+                // stopped, he stood still in your hand, then shot off.)
+                let still = CGFloat(now - lastDrag.at) / 0.06
+                hopIn(now, speed: still < 1 ? CGPoint(x: dragVel.x * (1 - still), y: dragVel.y * (1 - still)) : .zero)
                 return
             }
             chooseCorner()

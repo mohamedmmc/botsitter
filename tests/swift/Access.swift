@@ -129,7 +129,10 @@ extension SessionBubble {
 }
 
 //// ClaudeUsage.swift
-extension ClaudeUsage { func tForget() { readAt = nil } }       // il peut redemander tout de suite
+extension ClaudeUsage {
+    func tForget() { readAt = nil }     // il peut redemander tout de suite
+    var tBusy: Bool { busy }
+}
 
 //// MenuBarRoom.swift
 var tFree: MenuBarRoom.Free?, tLooks = 0        // ce que l'essai dit de la barre des menus, et combien de fois Bip a regardé

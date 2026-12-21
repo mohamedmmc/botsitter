@@ -174,7 +174,7 @@ func run(_ c: [String]) -> Any {
     case "drop": tPressed = 0; tClicked = CACurrentMediaTime(); w.sendEvent(event(.leftMouseUp, w.convertPoint(fromScreen: tMouse), w)); return "ok"
     case "notch": return bot.notchState.merging(["taille": bot.tShrink, "oreille": bot.tEar, "bulles": !stack.isHidden, "niveau": w.level.rawValue, "alpha": bot.tBody]) { $1 }
     case "plustard": bot.tLater(Double(c[1])!); return "ok"                       // c[1] secondes ont passé : des limites sont reparties à zéro
-    case "dixminutes": bot.tLookLimits(); return "ok"                             // dix minutes ont passé depuis qu'il a regardé les limites
+    case "dixminutes": _ = spin(5) { !ClaudeUsage.shared.tBusy }; bot.tLookLimits(); return "ok"      // dix minutes ont passé depuis qu'il a regardé les limites (la réponse d'avant est donc là)
     case "tape": tTyped = CACurrentMediaTime() + Double(c[1])!; return "ok"      // tu tapes au clavier, encore c[1] secondes
     case "devant": bot.isInFront = { _ in c[1] == "1" }; return "ok"             // tu as sous les yeux la session qui demande
     case "barre":               // les points libres à droite, puis à gauche de l'encoche (-1 : on ne sait pas ; « cachée » : pas de barre), comme si tu changeais d'app

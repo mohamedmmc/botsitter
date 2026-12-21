@@ -198,7 +198,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
         var rows: [SettingsRow] = []
         if bot.hasNotch {
-            let side = SetupStyle.segmented(txt.notchSides, selected: Bot.NotchSide.allCases.firstIndex(of: bot.notchSide) ?? 0, width: 250) { [weak self] i in
+            let side = SetupStyle.segmented(txt.notchSides, selected: Bot.NotchSide.allCases.firstIndex(of: bot.notchSide) ?? 0, width: 190) { [weak self] i in
                 self?.bot.notchSide = Bot.NotchSide.allCases[i]
             }
             side.setAccessibilityLabel(txt.notchSide)
@@ -659,8 +659,8 @@ final class SettingsMap: SetupFlipped {
 
     init(width: CGFloat, screen: NSScreen, corner: String?, face: NSImage, pick: @escaping (String) -> Void) {
         let cut = NotchSpot(screen).map { $0.notch.width / screen.frame.width } ?? 0
-        // Its own shape, but never so tall that the switches below no longer fit.
-        let h = min(168, width * screen.frame.height / max(1, screen.frame.width))
+        // Its own shape, but never so tall that the switches below no longer fit (one more of them with a notch).
+        let h = min(cut > 0 ? 150 : 168, width * screen.frame.height / max(1, screen.frame.width))
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: h))
         let spot = NSSize(width: 58, height: 50)
         for (i, c) in Self.corners.enumerated() {

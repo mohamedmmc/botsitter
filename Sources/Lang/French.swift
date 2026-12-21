@@ -42,8 +42,8 @@ struct French: Texts {
     let mapHint = "Clique sur un coin : il y file, et c'est le sien."
     let mapHintNotch = "Clique sur un coin, ou sur l'encoche : il y file, et c'est chez lui."
     let notchSide = "Côté de l'encoche"
-    let notchSideNote = "Automatique : là où il ne couvre pas tes menus."
-    let notchSides = ["Automatique", "Gauche", "Droite"]
+    let notchSideNote = "Auto : sans couvrir tes menus."
+    let notchSides = ["Auto", "Gauche", "Droite"]
     let mapRoaming = "Il se balade. Clique sur un coin pour qu'il s'y installe."
     let dodgeBlind = "Il lui faut une autorisation : Général › Autorisations."
     let onTopNote = "Sinon il vit sur le bureau, derrière tes fenêtres."

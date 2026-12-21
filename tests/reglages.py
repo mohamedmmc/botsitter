@@ -59,8 +59,12 @@ story('général'); G = bip('page', 4)
 check('les autorisations y sont', 'Autorisations' in G['mots'] and 'Suivre tes swipes' in G['mots'], G['mots'])
 check('refermée, elle ne laisse rien', bip('pageclose') and bip('pages') == []); bip.close()
 
-story('sur un Mac à encoche'); bip = Bip(ENCOCHE='1'); bip.settled(); bip.far()
-for lang, name in ((1, 'anglais'), (2, 'français')): bip('language', lang); p = bip('page', 2); check(f'{name} : page Alertes, tout tient', p['deborde'] == 0, p['mots'])
+story('sur un Mac à encoche : une ligne de plus dans « Sa place »'); bip = Bip(ENCOCHE='1'); bip.settled(); bip.far()
+for lang, name in ((1, 'anglais'), (2, 'français')):
+    bip('language', lang); pages = [bip('page', n) for n in range(5)]; place = pages[1]
+    check(f'{name} : rien ne dépasse', all(p['deborde'] == 0 for p in pages), [p['marge'] for p in pages])
+    check(f'{name} : page Alertes, tout tient', pages[2]['marge'] >= 0, (pages[2]['marge'], pages[2]['mots']))
+    check(f'{name} : ses quatre lignes tiennent, avec de l’air dessous', len(place['interrupteurs']) == 3 and place['marge'] >= 20, (place['marge'], place['mots']))
 IN, LOCK = "Verrouillé, toujours dans l'encoche", "Sur l'écran verrouillé"
 check('« toujours dans l’encoche » : coché au départ, grisé sans l’écran verrouillé', bip.switch(IN) == dict(bip.switch(IN), on=True, actif=False) and bip('switch', IN) == 'grisé', bip.switch(IN))
 bip('switch', LOCK); check('avec : il se décoche', bip.switch(IN)['actif'] and bip('switch', IN) == 'ok' and not bip.switch(IN)['on'] and saved('lockInNotch') in ('false', '0'), (bip.switch(IN), saved('lockInNotch')))

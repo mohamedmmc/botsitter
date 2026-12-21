@@ -163,7 +163,7 @@ extension SettingsWindow {
     var tInfo: [String: Any] {
         let words = Self.all(panel).compactMap { ($0 as? NSTextField)?.stringValue }, low = panel.subviews.map(\.frame.maxY).max() ?? 0
         return ["page": page.title, "mots": words, "boutons": tViews.compactMap { ($0 as? SetupPill)?.title }, "visible": window.isVisible,
-                "deborde": Double(max(0, low - panel.bounds.height)), "3d": tViews.contains { $0 is SetupLiveBip },
+                "deborde": Double(max(0, low - panel.bounds.height)), "marge": Double(panel.bounds.height - low), "3d": tViews.contains { $0 is SetupLiveBip },
                 "interrupteurs": Dictionary(tRows.compactMap { r in (r.control as? SettingsSwitch).map { (r.title, ["on": $0.state == .on, "actif": $0.isEnabled]) } }) { a, _ in a }]
     }
 }

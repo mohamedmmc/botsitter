@@ -65,7 +65,7 @@ final class NotchTongue {
     static let height: CGFloat = 38, stay = 6.0
 
     let window = BotPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-    private let shape = CAShapeLayer(), words = NSView(), ring = LimitRing()
+    private let shape = CAShapeLayer(), words = NSView(), ring = LimitRing(), dot = CALayer()
     private let title = NSTextField(labelWithString: ""), note = NSTextField(labelWithString: "")
     private(set) var isOpen = false
     private(set) var saying = ""
@@ -83,6 +83,7 @@ final class NotchTongue {
         words.wantsLayer = true
         v.addSubview(words)
         words.layer?.addSublayer(ring)
+        words.layer?.addSublayer(dot)
         for (f, font, white) in [(title, NSFont.systemFont(ofSize: 12, weight: .semibold), 1.0), (note, .systemFont(ofSize: 10.5), 0.62)] {
             f.font = font
             f.textColor = NSColor(white: 1, alpha: white)
@@ -92,26 +93,51 @@ final class NotchTongue {
     }
 
     func say(_ l: ClaudeUsage.Limit, under s: NotchSpot, animated: Bool) {
-        isOpen = true
-        notch = s.notch.size
         title.stringValue = l.percent >= 100 ? txt.limitReached(ClaudeUsage.short(l)) : txt.limitNear(ClaudeUsage.short(l), ClaudeUsage.share(l.percent))
-        let d: CGFloat = 20, gap: CGFloat = 9, room = notch.width - 20 - d - gap, wide = { (f: NSTextField) in ceil(f.cell!.cellSize.width) }
         let back = ClaudeLink.resumeTime([l.resets])
         note.stringValue = back.map { txt.limitBack($0.time, day: $0.day) } ?? ""
-        if let day = back?.day, wide(note) > room { note.stringValue = txt.limitBack(nil, day: day) }       // the day alone, never cut
+        if let day = back?.day, Self.wide(note) > Self.room(s, 20) { note.stringValue = txt.limitBack(nil, day: day) }       // the day alone, never cut
+        dot.isHidden = true
+        ring.isHidden = false
+        come(s, sign: 20, animated) { ring.show(l.percent, in: $0, width: 3) }
+    }
+
+    /// Something else, with a dot of that color.
+    func say(_ what: String, _ more: String, _ color: NSColor, under s: NotchSpot, animated: Bool) {
+        title.stringValue = what
+        note.stringValue = more
+        dot.isHidden = false
+        ring.isHidden = true
+        come(s, sign: 8, animated) { r in
+            dot.frame = r
+            dot.cornerRadius = r.width / 2
+            NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance { dot.backgroundColor = color.cgColor }
+        }
+    }
+
+    private static let gap: CGFloat = 9
+    private static func wide(_ f: NSTextField) -> CGFloat { ceil(f.cell!.cellSize.width) }
+    private static func room(_ s: NotchSpot, _ sign: CGFloat) -> CGFloat { s.notch.width - 20 - sign - gap }
+
+    /// Down it comes with its words, and a sign `d` wide before them.
+    private func come(_ s: NotchSpot, sign d: CGFloat, _ animated: Bool, _ draw: (NSRect) -> Void) {
+        let fresh = !isOpen || notch != s.notch.size, gap = Self.gap, room = Self.room(s, d)
+        isOpen = true
+        notch = s.notch.size
         saying = [title.stringValue, note.stringValue].filter { !$0.isEmpty }.joined(separator: " · ")
         window.setFrame(NSRect(x: s.notch.minX, y: s.notch.minY - Self.height - 4, width: notch.width, height: notch.height + Self.height + 4), display: false)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let sizes = [title, note].map { f -> NSSize in NSSize(width: min(room, wide(f)), height: ceil(f.cell!.cellSize.height)) }
+        let sizes = [title, note].map { f -> NSSize in NSSize(width: min(room, Self.wide(f)), height: ceil(f.cell!.cellSize.height)) }
         let all = d + gap + max(sizes[0].width, sizes[1].width), high = sizes[0].height + (note.stringValue.isEmpty ? 0 : sizes[1].height), base = ((Self.height - high) / 2).rounded() + 1
         words.frame = NSRect(x: ((notch.width - all) / 2).rounded(), y: 4, width: all, height: Self.height)
-        ring.show(l.percent, in: NSRect(x: 0, y: (Self.height - d) / 2 + 1, width: d, height: d), width: 3)
+        draw(NSRect(x: 0, y: (Self.height - d) / 2 + 1, width: d, height: d))
         note.frame = NSRect(x: d + gap, y: base, width: sizes[1].width, height: sizes[1].height)
         title.frame = NSRect(x: d + gap, y: base + high - sizes[0].height, width: sizes[0].width, height: sizes[0].height)
         CATransaction.commit()
         window.orderFrontRegardless()
+        guard fresh else { return }             // (already down: only its words change)
         go(to: Self.height, animated)
         fade(1, animated, after: 0.14)
     }

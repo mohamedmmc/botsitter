@@ -283,7 +283,7 @@ func run(_ c: [String]) -> Any {
             }
     case "voice": return bot.tVoice
     case "dites": return String(decoding: d.data(forKey: "limitsTold") ?? Data(), as: UTF8.self)
-    case "saved": return TestDefaults.shared.string(forKey: c[1]) ?? ""
+    case "saved": return TestDefaults.shared.object(forKey: c[1]).map { "\($0)" } ?? ""
     case "menulive":            // le vrai menu, laissé ouvert : ses lignes à l'ouverture, puis après c[1] secondes
         let menu = delegate.tMenu()
         var seen: [[String]] = []
@@ -301,6 +301,9 @@ func run(_ c: [String]) -> Any {
     case "reduce": bot.tReduce(c[1] == "1"); return "ok"
     case "full": bot.tFull(c[1] == "0" ? nil : c[1]); return "ok"
     case "unseen": bot.tUnseen(c[1] == "1"); return "ok"
+    case "lock": bot.tLock(c[1], c[2] == "1"); return "ok"     // verrou, economiseur ou veille
+    case "locked": return bot.tLockInfo
+    case "lockstill": tStill = c[1] == "1"; return "ok"
     case "video": bot.tVideo(c[1] == "1"); return "ok"
     case "foreign":             // ces connexions (« port local:port distant ») viennent-elles de ton compte ?
         let keep = EventServer.port

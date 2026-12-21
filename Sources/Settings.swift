@@ -229,9 +229,17 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                 self?.app.setQuietInFocus(on) { self?.later() }     // macOS may ask you first, and you may refuse
             },
         ]))
-        place(SettingsGroup(width: width, rows: [
+        var rows = [
             toggle(txt.talks(bot.hero.name), txt.talksNote, on: bot.bubblesEnabled) { [weak self] on in self?.app.setTalks(on) },
-        ]), gap: 14)
+            toggle(txt.lockScreen, txt.lockScreenNote, on: bot.onLockScreen) { [weak self] on in
+                self?.bot.onLockScreen = on
+                self?.later()
+            },
+        ]
+        if bot.hasNotch {
+            rows.append(toggle(txt.lockInNotch, txt.lockInNotchNote, on: bot.lockInNotch, enabled: bot.onLockScreen) { [weak self] on in self?.bot.lockInNotch = on })
+        }
+        place(SettingsGroup(width: width, rows: rows), gap: 14)
         if bot.hasNotch {
             place(SettingsGroup(width: width, rows: [
                 toggle(txt.limitAlert, txt.limitAlertNote, on: bot.limitAlerts) { [weak self] on in self?.bot.limitAlerts = on },

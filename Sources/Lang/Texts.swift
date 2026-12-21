@@ -109,6 +109,15 @@ protocol Texts {
     var dodgeBlind: String { get }          // under that switch, without the permission it needs
     var onTopNote: String { get }
     var wanderNote: String { get }
+    var lockScreen: String { get }
+    var lockScreenNote: String { get }
+    var lockInNotch: String { get }         // under it, on a Mac with a notch
+    var lockInNotchNote: String { get }
+    func lockSessions(_ n: Int) -> String   // on the lock screen: how many, never which ones; then what these do
+    func lockWaiting(_ n: Int) -> String
+    func lockWorking(_ n: Int) -> String
+    func lockDone(_ n: Int) -> String
+    func lockFailed(_ n: Int) -> String
     var soundNote: String { get }
     var quietNote: String { get }
     var limitAlert: String { get }

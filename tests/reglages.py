@@ -34,7 +34,7 @@ for lang, name in ((1, 'anglais'), (2, 'français')):
 bip('language', 0); check('langue automatique', saved('language') == 'auto'); bip('language', 2)
 
 story('les interrupteurs')
-for title, key, at in (("Se pousse s'il cache quelque chose", 'dodge', False), ('Au-dessus des fenêtres', 'onTop', True), ("Se balade sur l'écran", 'wander', False),
+for title, key, at in (("Se pousse s'il cache quelque chose", 'dodge', False), ('Au-dessus des fenêtres', 'onTop', True), ("Se balade sur l'écran", 'wander', False), ("Sur l'écran verrouillé", 'lockScreen', False),
                        ('Son quand Claude a besoin de toi', 'sound', False), ('Bip parle', 'bubbles', True)):
     s = bip.switch(title)
     if s is None and key == 'dodge': continue            # macOS 13 : il ne peut pas voir ce qu'il cache
@@ -57,4 +57,14 @@ check('la page propose de le rebrancher', 'Connecter' in bip('page', 3)['boutons
 
 story('général'); G = bip('page', 4)
 check('les autorisations y sont', 'Autorisations' in G['mots'] and 'Suivre tes swipes' in G['mots'], G['mots'])
-check('refermée, elle ne laisse rien', bip('pageclose') and bip('pages') == []); finish(bip)
+check('refermée, elle ne laisse rien', bip('pageclose') and bip('pages') == []); bip.close()
+
+story('sur un Mac à encoche'); bip = Bip(ENCOCHE='1'); bip.settled(); bip.far()
+for lang, name in ((1, 'anglais'), (2, 'français')): bip('language', lang); p = bip('page', 2); check(f'{name} : page Alertes, tout tient', p['deborde'] == 0, p['mots'])
+IN, LOCK = "Verrouillé, toujours dans l'encoche", "Sur l'écran verrouillé"
+check('« toujours dans l’encoche » : coché au départ, grisé sans l’écran verrouillé', bip.switch(IN) == dict(bip.switch(IN), on=True, actif=False) and bip('switch', IN) == 'grisé', bip.switch(IN))
+bip('switch', LOCK); check('avec : il se décoche', bip.switch(IN)['actif'] and bip('switch', IN) == 'ok' and not bip.switch(IN)['on'] and saved('lockInNotch') in ('false', '0'), (bip.switch(IN), saved('lockInNotch')))
+bip('switch', IN); check('et se recoche', bip.switch(IN)['on']); bip('switch', LOCK); check('sans l’écran verrouillé : grisé de nouveau', not bip.switch(IN)['actif']); bip.close()
+
+story('sur un Mac sans encoche'); bip = Bip(); bip.settled(); check('pas de ligne « toujours dans l’encoche »', bip.switch(LOCK) and bip.switch(IN) is None)
+finish(bip)

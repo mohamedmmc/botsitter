@@ -60,6 +60,15 @@ extension Bot {
     func tLookLimits() { ClaudeUsage.shared.tForget(); limitsAt = 0 }
     func tVideo(_ on: Bool) { video.tSet(on) }
     func tUnseen(_ on: Bool) { setUnseen("essai", on) }
+    /// Écran verrouillé, économiseur, écrans en veille : ce que macOS annoncerait.
+    func tLock(_ what: String, _ on: Bool) {
+        if what == "economiseur" { screenSaver = on; followLock(); return }
+        let why = what == "veille" ? "écrans en veille" : Self.lockedWhy
+        if on { unseenWhy.insert(why) } else { unseenWhy.remove(why) }
+        setUnseen("essai", false)        // (recompte ce qui reste)
+        followLock()
+    }
+    var tLockInfo: [String: Any] { lockState.merging(lockScene?.tInfo ?? [:]) { a, _ in a } }
     /// Tout ce que ce personnage peut dire, par moment.
     var tVoice: [String: [String]] {
         Dictionary(uniqueKeysWithValues: Mirror(reflecting: voice).children.map { ($0.label!, $0.value as? [String] ?? [$0.value as! String]) })
@@ -127,6 +136,19 @@ var tFree: MenuBarRoom.Free?, tLooks = 0        // ce que l'essai dit de la barr
 
 //// CardReply.swift
 extension AnswerField { var tText: NSTextView { text } }
+
+//// LockScreen.swift
+var tStill = false
+extension LockScene {
+    private static func all(_ v: NSView) -> [NSView] { v.subviews.flatMap { [$0] + all($0) } }
+    var tInfo: [String: Any] {
+        let f = window.frame, views = window.contentView.map(Self.all) ?? []
+        return ["visible": window.isVisible, "cadre": [f.minX, f.minY, f.maxX, f.maxY].map(Double.init), "clics_au_travers": window.ignoresMouseEvents, "clavier": window.canBecomeKey,
+                "mots": views.compactMap { ($0 as? NSTextField).flatMap { $0.isHiddenOrHasHiddenAncestor ? nil : $0.stringValue } }, "en_3d": views.contains { $0 is SetupLiveBip },
+                "oreille": ear.isOpen && ear.window.isVisible ? [ear.window.frame.minX, ear.window.frame.maxX].map(Double.init) : [], "points": ear.isOpen ? ear.marks.dots.map(\.rawValue) : [],
+                "fenetres": [window, ear.window, tongue.window].filter(\.isVisible).count, "sous_les_clics": [window, ear.window, tongue.window].allSatisfy(\.ignoresMouseEvents)]
+    }
+}
 
 //// Settings.swift
 extension SettingsWindow {

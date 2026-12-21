@@ -48,6 +48,15 @@ struct French: Texts {
     let dodgeBlind = "Il lui faut une autorisation : Général › Autorisations."
     let onTopNote = "Sinon il vit sur le bureau, derrière tes fenêtres."
     let wanderNote = "Sinon il reste dans son coin."
+    let lockScreen = "Sur l'écran verrouillé"
+    let lockScreenNote = "Avec le nombre de sessions, jamais leur nom."
+    let lockInNotch = "Verrouillé, toujours dans l'encoche"
+    let lockInNotchNote = "Sinon il reste là où il était."
+    func lockSessions(_ n: Int) -> String { n > 1 ? "\(n) sessions" : "1 session" }
+    func lockWaiting(_ n: Int) -> String { n > 1 ? "t'attendent" : "t'attend" }
+    func lockWorking(_ n: Int) -> String { "au travail" }
+    func lockDone(_ n: Int) -> String { n > 1 ? "terminées" : "terminée" }
+    func lockFailed(_ n: Int) -> String { "en erreur" }
     let soundNote = "Une permission, une question, un plan à valider."
     let quietNote = "Sa carte s'ouvre quand même, sans bruit."
     let limitAlert = "Prévenir avant la limite"

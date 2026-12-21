@@ -45,7 +45,7 @@ def barre(*room): bip.far(); bip('barre', *room); return until(lambda: N()['en_r
 check('rien à couvrir : à droite', inside() and side() == ('droite', False), side()); bip('barre', 10, 200); T = bip('follow', 1)
 check('des icônes à droite : il passe à gauche', left() and N()['oreille'] <= MID + 2, [info()['corps'], N()['oreille']])
 xs = [f['x'] for f in T]; check('par-derrière l’encoche, jamais devant l’écran au milieu d’elle : il avance toujours du même côté ou attend', all(b <= a + 4 for a, b in zip(xs, xs[1:])), [round(x) for x in xs[::6]])
-barre(10, 12); n = N(); check('des menus aussi à gauche : il se glisse derrière', n['derriere'] and n['alpha'] == 0 and not n['oreille'], n['derriere']); check('toujours chez lui', n['dedans'] and n['chez_lui'])
+barre(10, 12); until(lambda: N()['derriere'], 3); n = N(); check('des menus aussi à gauche : il se glisse derrière', n['derriere'] and n['alpha'] == 0 and not n['oreille'], n['derriere']); check('toujours chez lui', n['dedans'] and n['chez_lui'])
 bip('mouse', MID, TOP - 10); check('la souris sur l’encoche l’ouvre quand même', bool(until(lambda: N()['ouverte'] != 'non', 2))); bip.far(); until(lambda: N()['ouverte'] == 'non', 3)
 bip('tile', 1); bip('voyage', 1.4); check('son coin, de derrière l’encoche', not N()['dedans'] and N()['alpha'] == 1 and info()['coin']); bip('tile', 1); bip('voyage', 1.4); check('et il y retourne : derrière, les menus y sont toujours', until(lambda: N()['derriere'], 3), side())
 barre('cachée'); check('plein écran, pas de barre : il ne bouge pas', N()['derriere']); barre(10, -1); check('la gauche inconnue (sans l’autorisation) : à gauche, plutôt que sur des icônes', until(left, 3), side())
@@ -55,6 +55,7 @@ row(2); check('réglages, à droite : il y va, menus ou pas', until(inside, 3), 
 
 story('cache-cache derrière la caméra'); barre(300, 300); x0 = info()['x']; EDGE = MID - 92.5        # (le bord gauche de l'encoche)
 def hide_and_seek(s=4):
+    until(lambda: info()['act'] in ('idle', 'look', 'think'), 40)       # (il s'étire ou fait la sieste tout seul : il n'y joue pas)
     bip('cachecache'); T, t0 = [], time.time()
     while time.time() - t0 < s: n = N(); T.append((round(time.time() - t0, 2), n['cachecache'], n['cote_oreille'], info()['x'], info()['act'], n['oreille']))
     return T

@@ -40,7 +40,9 @@ extension Bot {
                 "plus": team.more.isHidden ? "" : "+\(stack.extra)",
                 "equipe": team.cells.mapValues { c in
                     ["perso": c.member?.hero.rawValue ?? "", "scene": c.member?.scene.rawValue ?? "", "nom": c.member?.name ?? "", "ligne": c.member?.line ?? "", "joue": c.playing,
-                     "place": r(c.window?.convertToScreen(c.convert(c.bounds, to: nil)) ?? .zero)] as [String: Any] }]
+                     "place": r(c.window?.convertToScreen(c.convert(c.bounds, to: nil)) ?? .zero),
+                     // Lui seul : ce qu'il fait (asleep, waking, standing, walking, sitting, waving), et où sont ses pieds à l'écran.
+                     "roam": c.roaming?.rawValue ?? "", "pieds": Double(c.window?.convertToScreen(c.convert(NSRect(x: c.feetX, y: 0, width: 0, height: 0), to: nil)).minX ?? 0)] as [String: Any] }]
     }
     /// Le noir tel qu'il est à cet instant, en pleine ouverture : l'heure, sa largeur, sa hauteur, et ce qu'on voit de la carte (0 à 1).
     var tBlack: [Double] {
@@ -53,6 +55,7 @@ extension Bot {
     func tReduce(_ on: Bool) { setReduceMotion(on) }
     func tFull(_ app: String?) { fullScreenApp = app }
     func tLookBeside() { lookBeside(after: 0) }
+    func tPeekaboo() { nextPeekaboo = 0 }           // l'heure de la cache-cache est venue
     func tLater(_ s: Double) { limitNews.forget(Date() + s) }
     func tLookLimits() { ClaudeUsage.shared.tForget(); limitsAt = 0 }
     func tVideo(_ on: Bool) { video.tSet(on) }

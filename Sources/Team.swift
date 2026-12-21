@@ -24,6 +24,8 @@ struct TeamPlan: Equatable {
     static let cell = NSSize(width: 112, height: 118), pad: CGFloat = 14, gap: CGFloat = 6
     /// As wide as four of them, however many they are: nothing moves as sessions come and go.
     static let width = 4 * cell.width + 2 * pad, small = cell.width + SessionBubble.cardWidth + 2 * pad
+    /// Him alone: how high his place is, his name over the floor he walks on.
+    static let floor: CGFloat = 136
 
     var size = NSSize.zero
     var cells: [String: NSRect] = [:]
@@ -35,6 +37,14 @@ struct TeamPlan: Equatable {
     /// you, his card beside him.
     init(_ ids: [String], chosen: String?, all: Bool, strip: CGFloat, card: CGFloat?, gauges n: Int) {
         let c = Self.cell, pad = Self.pad, top = strip - 8
+        if ids == [""], all, card == nil {
+            // Him alone: his name at the top left, the gauges at the top right, the whole width below to walk on.
+            let w = Self.width, wide = TeamGauge.width(n)
+            cells[""] = NSRect(x: pad, y: top, width: w - 2 * pad, height: Self.floor)
+            gauges = n > 0 ? NSRect(x: w - pad - 8 - wide, y: top + 4, width: wide, height: TeamGauge.height) : .zero
+            size = NSSize(width: w, height: top + Self.floor + 8)
+            return
+        }
         guard all else {
             chosen.map { cells[$0] = NSRect(origin: CGPoint(x: pad - 6, y: top + 4), size: c) }
             self.card = CGPoint(x: pad + c.width, y: strip + 4)
@@ -69,7 +79,13 @@ struct TeamMember: Equatable {
         scene = .init(m.state)
         if scene == .wait { line = txt.waitsForYou } else if scene == .done { line = txt.finished }
     }
-    init(alone h: Hero, pixel: Bool) { (id, hero, scene, self.pixel, name, line) = ("", h, .rest, pixel, h.name, txt.noSession) }
+    /// Him alone: as he was when it opened (asleep, waking up, awake), and whether he may walk about in it.
+    enum Nap: Equatable { case awake, asleep, waking }
+    var nap = Nap.awake, roams = false
+    init(alone h: Hero, pixel: Bool, nap: Nap = .awake, roams: Bool = false) {
+        (id, hero, scene, self.pixel, name, line) = ("", h, .rest, pixel, h.name, txt.noSession)
+        (self.nap, self.roams) = (nap, roams)
+    }
 }
 
 extension TeamArt.Scene {
@@ -89,7 +105,7 @@ extension TeamArt.Scene {
         case .wait: return .systemRed
         case .done: return .systemGreen
         case .error: return .systemYellow
-        case .rest: return nil
+        case .rest, .sleep, .yawn, .walk, .look, .sit: return nil
         }
     }
 }
@@ -105,6 +121,13 @@ final class TeamCell: NSView {
     /// Dragged (the event), then let go. Returns false if he is not to be taken.
     var onGrab: ((NSEvent) -> Bool)?, onDrag: ((NSEvent) -> Void)?, onDrop: ((NSEvent) -> Void)?
     private var downAt: NSPoint?, taken = false
+    /// Him alone (see `roam(aim:now:dt:)`): what he does, since when, where his feet are, how fast he goes, which way.
+    enum Roam: String { case asleep, waking, standing, walking, sitting, waving }
+    private(set) var roaming: Roam?
+    private(set) var feetX: CGFloat = 0
+    private var roamSince = 0.0, cameIn = 0.0, speed: CGFloat = 0, fast = false, heading: CGFloat = 0
+    private var scene: TeamArt.Scene?
+    private let floorGlow = CAGradientLayer(), zees = (0..<3).map { _ in CATextLayer() }
 
     override var isFlipped: Bool { true }
 
@@ -116,7 +139,28 @@ final class TeamCell: NSView {
         glow.backgroundColor = CGColor(gray: 1, alpha: 0.11)
         glow.opacity = 0
         dot.cornerRadius = 3
-        for l in [glow, stage, dot] { l.actions = ["contents": NSNull(), "contentsRect": NSNull(), "position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull()]; layer?.addSublayer(l) }
+        // A warm light on the floor under him, alone (see `roam`), and his z while he sleeps.
+        floorGlow.type = .radial
+        floorGlow.colors = [CGColor(srgbRed: 0.95, green: 0.55, blue: 0.38, alpha: 0.34), CGColor(srgbRed: 0.95, green: 0.55, blue: 0.38, alpha: 0)]
+        floorGlow.startPoint = CGPoint(x: 0.5, y: 0.5)
+        floorGlow.endPoint = CGPoint(x: 1, y: 1)
+        floorGlow.bounds = CGRect(x: 0, y: 0, width: 220, height: 76)
+        floorGlow.isHidden = true
+        for l in [glow, floorGlow, stage, dot] + zees {
+            l.actions = ["contents": NSNull(), "contentsRect": NSNull(), "position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull(), "transform": NSNull(),
+                         "opacity": NSNull(), "hidden": NSNull()]
+            layer?.addSublayer(l)
+        }
+        for (i, z) in zees.enumerated() {
+            z.string = "z"
+            z.font = NSFont.systemFont(ofSize: 12, weight: .heavy)
+            z.fontSize = [12, 9, 14][i]
+            z.foregroundColor = CGColor(gray: 1, alpha: 0.9)
+            z.alignmentMode = .center
+            z.contentsScale = 2
+            z.bounds = CGRect(x: 0, y: 0, width: 16, height: 18)
+            z.opacity = 0
+        }
         glow.frame = NSRect(x: 2, y: 10, width: bounds.width - 4, height: bounds.height - 10)
         stage.frame = NSRect(x: (bounds.width - TeamArt.size.width) / 2, y: 2, width: TeamArt.size.width, height: TeamArt.size.height)
         for f in [name, line] { addSubview(f) }
@@ -140,6 +184,20 @@ final class TeamCell: NSView {
         member = m
         name.stringValue = m.name
         line.stringValue = m.line
+        if m.id.isEmpty {                       // him alone, on his floor (walking about only if `roams`)
+            setAccessibilityLabel([m.name, m.line].joined(separator: ", "))
+            dot.isHidden = true
+            if roaming == nil || was?.hero != m.hero || was?.pixel != m.pixel {
+                scene = nil
+                arrange()
+                set(m.nap == .asleep ? .asleep : m.nap == .waking ? .waking : .standing, CACurrentMediaTime())
+            }
+            return
+        }
+        roaming = nil
+        floorGlow.isHidden = true
+        stage.transform = CATransform3DIdentity
+        sleeping(false)
         dot.isHidden = m.scene.color == nil
         NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance { dot.backgroundColor = m.scene.color?.cgColor }
         // The dot, then the name, centered together.
@@ -160,8 +218,135 @@ final class TeamCell: NSView {
         }
     }
 
+    override func setFrameSize(_ s: NSSize) {
+        super.setFrameSize(s)
+        if roaming != nil { arrange() }
+    }
+
+    /// Alone: his name and what he says at the top left, his feet on the floor, where they were (or in the middle).
+    private func arrange() {
+        name.alignment = .left
+        line.alignment = .left
+        name.frame = NSRect(x: 12, y: 8, width: 260, height: 17)
+        line.frame = NSRect(x: 12, y: 26, width: 260, height: 15)
+        if feetX == 0 || roaming == nil { feetX = (bounds.width / 2).rounded() }
+        feetX = min(max(feetX, lowX), highX)
+        let floorY = bounds.height - 6
+        stage.frame = NSRect(x: feetX - TeamArt.size.width / 2, y: floorY + TeamArt.feet - TeamArt.size.height, width: TeamArt.size.width, height: TeamArt.size.height)
+        floorGlow.position = CGPoint(x: feetX, y: floorY - 16)
+        floorGlow.isHidden = false
+        if roaming == .asleep { sleeping(true) }
+    }
+    private var lowX: CGFloat { TeamArt.size.width / 2 - 14 }
+    private var highX: CGFloat { max(lowX, bounds.width - lowX) }
+
+    /// Alone, each tick: `aim`, where your pointer is across the notch, in this view (nil: not over it). Asleep when it
+    /// opened, he wakes up and stretches; then he walks to under your pointer, runs when it is far, looks up at it, and sits
+    /// down once it holds still. True while he walks (his place moves each tick: 60 a second then).
+    @discardableResult
+    func roam(aim: CGFloat?, now: Double, dt: Double) -> Bool {
+        guard let r = roaming, let m = member else { return false }
+        switch r {
+        case .asleep:
+            if now - roamSince > 0.9 { set(.waking, now) }
+        case .waking:
+            if now - roamSince > Double(TeamArt.Scene.yawn.length.upperBound) / TeamArt.Scene.yawn.fps + 0.2 { set(.standing, now) }
+        case .waving:
+            if now - roamSince > 2 { set(.standing, now) }
+        case .standing, .sitting, .walking:
+            guard m.roams, now - cameIn > 0.6 else { break }         // (he comes in first)
+            let target = aim.map { min(max($0, lowX), highX) }
+            if r != .walking, let t = target, abs(t - feetX) > 14 {
+                fast = abs(t - feetX) > 120
+                set(.walking, now)
+            }
+            if roaming == .walking {
+                step(to: target ?? feetX, dt: CGFloat(min(0.05, dt)), now: now)
+            } else if r == .standing, now - roamSince > 1.6 {
+                set(.sitting, now)
+            }
+        }
+        return roaming == .walking
+    }
+
+    /// A step towards `x`, as Bip walks: speeding up, braking near the end.
+    private func step(to x: CGFloat, dt: CGFloat, now: Double) {
+        let d = x - feetX
+        if fast, abs(d) < 60 { fast = false; play(.walk, rate: 1) }
+        let top = (fast ? 26 : 11) * TeamArt.unit, brake: CGFloat = fast ? 40 : 18
+        speed += (top * min(1, max(0.3, abs(d) / brake)) - speed) * min(1, dt * 20)
+        let s = min(abs(d), speed * dt)
+        feetX += d > 0 ? s : -s
+        if d != 0 { face(d > 0 ? 1 : -1) }
+        stage.position.x = feetX
+        floorGlow.position.x = feetX
+        if abs(x - feetX) < 0.5 { speed = 0; set(.standing, now) }
+    }
+
+    private func face(_ dir: CGFloat) {
+        guard dir != heading else { return }
+        heading = dir
+        stage.transform = dir < 0 ? CATransform3DMakeScale(-1, 1, 1) : CATransform3DIdentity
+    }
+
+    private func set(_ r: Roam, _ now: Double) {
+        roaming = r
+        roamSince = now
+        if r != .walking { face(0); speed = 0 }
+        sleeping(r == .asleep)
+        floorGlow.opacity = r == .asleep ? 0.45 : 1
+        switch r {
+        case .asleep: play(.sleep)
+        case .waking: play(.yawn)
+        case .standing: play(.look)
+        case .sitting: play(.sit)
+        case .walking: play(.walk, rate: fast ? 2.2 : 1)
+        case .waving: play(.done)
+        }
+    }
+
+    /// His pictures for that: looped, or once (waking up).
+    private func play(_ s: TeamArt.Scene, rate: Float = 1) {
+        guard let m = member, let st = TeamArt.strip(m.hero, s, pixel: m.pixel) else { return }
+        if scene != s {
+            scene = s
+            stage.removeAnimation(forKey: "loop")
+            stage.contents = st.image
+            stage.contentsRect = CGRect(x: 0, y: 0, width: 1 / CGFloat(st.count), height: 1)
+        } else if s != .walk { return }
+        guard st.count > 1 else { return }
+        let a = s.once ? TeamArt.once(st) : TeamArt.loop(st, during: 120)
+        a.speed = rate
+        stage.add(a, forKey: "loop")
+    }
+
+    /// His z, floating up from his head one after the other, while he sleeps.
+    private func sleeping(_ on: Bool) {
+        for (i, z) in zees.enumerated() {
+            z.removeAllAnimations()
+            z.opacity = 0
+            guard on else { continue }
+            let head = CGPoint(x: feetX + 14, y: bounds.height - 6 - 34)
+            z.position = head
+            let up = CAKeyframeAnimation(keyPath: "position")
+            up.values = [head, CGPoint(x: head.x + 7, y: head.y - 14), CGPoint(x: head.x + 14, y: head.y - 30)].map { NSValue(point: $0) }
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [0, 0.9, 0.9, 0]
+            fade.keyTimes = [0, 0.15, 0.6, 1]
+            let g = CAAnimationGroup()
+            g.animations = [up, fade]
+            g.duration = 2.1
+            g.repeatCount = .infinity
+            g.beginTime = CACurrentMediaTime() + 0.2 + 0.7 * Double(i)
+            g.fillMode = .backwards
+            g.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 20)
+            z.add(g, forKey: "z")
+        }
+    }
+
     /// Under the pointer, or whose detail is shown; and those who are not, a little dimmer.
     func light(_ on: Bool, dim: Bool) {
+        let on = on && roaming == nil          // (alone, his whole floor would light up)
         if glow.opacity != (on ? 1 : 0) { glow.opacity = on ? 1 : 0 }
         let a: Float = dim ? 0.55 : 1
         if stage.opacity != a { stage.opacity = a }
@@ -169,7 +354,7 @@ final class TeamCell: NSView {
 
     /// His loop (see `TeamArt.loop`), for `seconds` at most.
     func play(_ on: Bool, during seconds: Double = 30) {
-        guard on != playing else { return }
+        guard roaming == nil, on != playing else { return }
         playing = on
         guard on, let strip, strip.count > 1 else { stage.removeAnimation(forKey: "loop"); return }
         stage.add(TeamArt.loop(strip, during: seconds), forKey: "loop")
@@ -177,7 +362,8 @@ final class TeamCell: NSView {
 
     /// Without a session, he waves at your click, and is himself again.
     func wave() {
-        guard let m = member, m.scene == .rest else { return }
+        if roaming != nil, roaming != .asleep { set(.waving, CACurrentMediaTime()); return }
+        guard roaming == nil, let m = member, m.scene == .rest else { return }
         var hello = m
         hello.scene = .done
         show(hello)
@@ -202,6 +388,11 @@ final class TeamCell: NSView {
             s.beginTime = CACurrentMediaTime() + delay
             s.fillMode = .backwards
             return s
+        }
+        if roaming != nil {
+            // Alone: he comes down where he was beside the notch, as near as the floor goes.
+            cameIn = CACurrentMediaTime() + delay
+            if let f = from { feetX = f.feet.x; arrange() }
         }
         let mine = CGPoint(x: stage.frame.midX, y: stage.frame.maxY - TeamArt.feet)
         let k = from?.scale ?? 0.4, at = from?.feet ?? mine

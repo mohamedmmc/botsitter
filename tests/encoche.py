@@ -53,6 +53,26 @@ barre(300, -1); check('la droite de nouveau libre : il y revient', until(lambda:
 bip('mouse', MID + 110, TOP - 45); bip('barre', 10, 200); time.sleep(.8); check('sous ta souris, il ne change pas de côté', side()[0] == 'droite'); bip.far(); check('il le fait une fois la souris partie', until(left, 3), side())
 row(2); check('réglages, à droite : il y va, menus ou pas', until(inside, 3), side()); row(1); check('à gauche', until(left, 3), side()); a = bip('barre', 300, 300); time.sleep(.6); check('choisi à la main : il ne regarde plus la barre', bip('barre', 300, 300) == a and left()); row(0); check('automatique : de nouveau à droite', until(inside, 3), side())
 
+story('cache-cache derrière la caméra'); barre(300, 300); x0 = info()['x']; EDGE = MID - 92.5        # (le bord gauche de l'encoche)
+def hide_and_seek(s=4):
+    bip('cachecache'); T, t0 = [], time.time()
+    while time.time() - t0 < s: n = N(); T.append((round(time.time() - t0, 2), n['cachecache'], n['cote_oreille'], info()['x'], info()['act'], n['oreille']))
+    return T
+T = hide_and_seek(); seen = list(dict.fromkeys(v[1] for v in T if v[1]))
+check('il file derrière la caméra, sort de l’autre côté, puis revient chez lui', seen == ['hide', 'cross', 'peek', 'back', 'home', 'out'], seen)
+peek = [v for v in T if v[1] == 'peek' and v[0] - next(w[0] for w in T if w[1] == 'peek') > .35]
+check('à gauche, à moitié sorti, dans le noir', bool(peek) and all(v[2] == 'gauche' and abs(v[3] - EDGE) < 8 and v[5] > 0 for v in peek), [(v[2], round(v[3] - EDGE), v[5]) for v in peek[:3]])
+check('surpris, puis il te fait coucou', any(v[4] == 'wave' for v in peek), sorted(set(v[4] for v in peek)))
+left_open = [v[0] for v in T if v[2] == 'gauche' and v[5] > 0]; check('l’autre côté couvert moins de 2 s', bool(left_open) and left_open[-1] - left_open[0] < 2, left_open[-1:] and left_open[-1] - left_open[0])
+check('de retour à sa place, son oreille à droite', not T[-1][1] and abs(T[-1][3] - x0) < 1 and T[-1][2] == 'droite' and T[-1][5] > 0, T[-1])
+xs = [v[3] for v in T]; check('jamais plus loin que derrière la caméra : il ne traverse pas devant', all(not (EDGE + 36 < x < EDGE + 149) for x in xs), [round(min(xs) - EDGE), round(max(xs) - EDGE)])
+barre(300, 10); T = hide_and_seek(1); check('des menus de l’autre côté : pas de cache-cache', not any(v[1] for v in T))
+barre(300, 300); bip('mouse', MID + 110, TOP - 45); T = hide_and_seek(1); check('ta souris tout près : pas non plus', not any(v[1] for v in T)); bip.far()
+bip('reduce', 1); T = hide_and_seek(1); check('« Réduire les animations » : jamais', not any(v[1] for v in T)); bip('reduce', 0)
+bip('cachecache'); until(lambda: N()['cachecache'] == 'peek', 2); bip('mouse', MID, TOP - 10)
+check('l’encoche ouverte en pleine cache-cache : elle s’ouvre, il est rentré', bool(until(lambda: N()['ouverte'] != 'non', 2)) and not N()['cachecache'] and N()['cote_oreille'] == 'droite')
+bip.far(); until(lambda: N()['ouverte'] == 'non', 3); check('refermée : à sa place', bool(until(lambda: abs(info()['x'] - x0) < 1, 2)) and N()['oreille'] > 0, info()['x'] - x0)
+
 story('se balader'); bip('switch', "Se balade sur l'écran"); land(); check('cochée de là-haut : il en sort', not N()['dedans'] and N()['taille'] == 1); bip('switch', "Se balade sur l'écran"); bip('track', .6)
 check('hors de l’encoche, sa fenêtre reprend sa hauteur', N()['niveau'] < 24, N()['niveau']); bip.close()
 

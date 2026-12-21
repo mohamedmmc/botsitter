@@ -181,6 +181,7 @@ func run(_ c: [String]) -> Any {
         tFree = c[1] == "cachée" ? nil : .init(right: CGFloat(Double(c[1])!), left: c[2] == "-1" ? nil : CGFloat(Double(c[2])!))
         bot.tLookBeside()
         return tLooks
+    case "cachecache": bot.tPeekaboo(); return "ok"       // l'heure d'une cache-cache derrière la caméra
     case "cote":                // le choix c[1] de la rangée « Côté de l'encoche », nil s'il n'y en a pas
         guard let r = SettingsWindow.tOpen(1, delegate).tRows.first(where: { $0.title == "Côté de l'encoche" }), let s = r.control as? NSSegmentedControl else { return "absente" }
         s.selectedSegment = Int(c[1])!

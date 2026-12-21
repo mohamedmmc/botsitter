@@ -435,6 +435,11 @@ final class Bot: NSObject {
     private var stand = Stand(side: UserDefaults.standard.string(forKey: "notchSide") == "left" ? -1 : 1)
     /// One goes behind the notch, then the next one comes out: never two, and never across it.
     private var swap: (to: Stand, start: Double, leaving: Bool)?
+    /// Hide-and-seek, now and then at rest: he runs behind the camera, peeks out at the other side (surprised, then happy,
+    /// a wave), and runs back home. The other side is covered less than 2 s, and only if nothing is there.
+    private enum Peekaboo: String { case hide, cross, peek, back, home, out }
+    private var peekaboo: (phase: Peekaboo, start: Double, home: CGFloat)?
+    private var nextPeekaboo = CACurrentMediaTime() + .random(in: 180...360)
     /// Where the menu bar leaves room for him, as last seen; and when he looks at it again.
     private var freeSide: Stand?
     private var lookBesideAt = Double.infinity
@@ -460,7 +465,11 @@ final class Bot: NSObject {
         var aim: (id: String, since: Double)? = nil, off: Double? = nil      // the pointer on another one, or off the card
         /// Under your pointer, at once; by itself, you were not expecting it: softly, that many times longer.
         var slow = 1.0
+        /// Him alone: asleep when it opened (he wakes up in it, then walks after your pointer), or stretching already.
+        var nap = TeamMember.Nap.awake
     }
+    /// Him alone in the opened notch, walking after your pointer: 60 ticks a second while he does (see `tick`).
+    private var teamWalks = false
     private var opened: Opened?
     private let team = NotchTeam()
     private var cast = Cast()
@@ -1546,7 +1555,7 @@ final class Bot: NSObject {
     /// Each tick, in the notch: at the side where he covers nothing, or behind it if there is none; and when a session asks
     /// for you, its own character takes his place. Nothing moves while it is open, nor from side to side under your pointer.
     private func updateStand(_ now: Double) {
-        guard inNotch, let n = notch, beam == nil, leapIn == nil, !isDragging, !unseen else { return }
+        guard inNotch, let n = notch, beam == nil, leapIn == nil, !isDragging, !unseen else { endPeekaboo(place: false); return }
         if opened == nil { cast.update(stack.order, lead: wantedHero, held: false) }
         updateMarks()
         if now >= lookBesideAt, swap == nil, opened == nil, let s = NSScreen.screens.first(where: { $0.frame.intersects(n.notch) }) {
@@ -1559,6 +1568,7 @@ final class Bot: NSObject {
                 self.freeSide = free.right >= need ? Stand(side: 1) : free.left.map { $0 >= need } ?? true ? Stand(side: -1) : Stand(side: self.stand.side, who: .nobody)
             }
         }
+        if peekaboo != nil || mayPeekaboo(now) { playPeekaboo(now); return }
         if swap == nil {
             let want = wantedStand(), relay = want.side == stand.side && want.who != .nobody && stand.who != .nobody
             guard want != stand, opened == nil, !menuUp, !mouseIsDown,
@@ -1591,6 +1601,70 @@ final class Bot: NSObject {
             guest.raise(h, unit: n.unit(h.build), feet: CGPoint(x: (container.bounds.width / 2).rounded(), y: areaY + feetPad), moving: !reduceMotion)
             forgetTeam()
         } else { guest.leave() }
+    }
+
+    /// Time for hide-and-seek: at rest, every 3 to 6 minutes, with you at the Mac but your pointer away, nothing asking for
+    /// you, and the other side free of menus (or unknown: no screen recording permission).
+    private func mayPeekaboo(_ now: Double) -> Bool {
+        guard now >= nextPeekaboo, let n = notch else { return false }
+        let other: CGFloat = -stand.side, need = n.ear(build, marks: ear.marks.width).width
+        let free = freeSeen.map { other > 0 ? $0.right >= need : $0.left.map { $0 >= need } ?? true } ?? true
+        let calm = [.idle, .look, .think].contains(act) && feeling == nil && swap == nil && opened == nil && knocking == nil && stand == wantedStand() && stand.who == .him
+            && stack.waitingIDs.isEmpty && !reduceMotion && !dozing && !menuUp && !mouseIsDown && !filmAway
+            && userIdle(now) < 60 && !spriteRect.union(n.notch).insetBy(dx: -160, dy: -80).contains(mouse)
+        guard calm, free else {
+            nextPeekaboo = now + 20             // another try soon
+            return false
+        }
+        nextPeekaboo = now + .random(in: 180...360)
+        peekaboo = (.hide, now, stand.side)
+        ear.close(animated: true)
+        start(.idle, now, 4)
+        return true
+    }
+
+    /// Each tick of hide-and-seek: where he is, and his black beside the notch.
+    private func playPeekaboo(_ now: Double) {
+        guard var p = peekaboo else { return }
+        let lasts: [Peekaboo: Double] = [.hide: 0.3, .cross: 0.22, .peek: 1.75, .back: 0.24, .home: 0.18, .out: 0.34]
+        let t = now - p.start, k = CGFloat(min(1, t / lasts[p.phase]!))
+        func next(_ to: Peekaboo) { p = (to, now, p.home); peekaboo = p }
+        switch p.phase {
+        case .hide:
+            standAt(1 - k * k)
+            if k >= 1 { next(.cross); notch?.side = -p.home }
+        case .cross:
+            standAt(0)
+            if k >= 1 { next(.peek); openEar() }
+        case .peek:
+            // Out a little more than half, in 0.3 s; a moment of surprise; then happy, a wave; and back in.
+            let o = CGFloat(min(1, t / 0.3)), e = 1 - (1 - o) * (1 - o)
+            standAt(0.6 * e)
+            if t >= 0.5, act != .wave, t < 1.4 { start(.wave, now, 1.3) }
+            if k >= 1 { next(.back); ear.close(animated: true); start(.idle, now, 2) }
+        case .back:
+            standAt(0.6 * (1 - k * k))
+            if k >= 1 { next(.home); notch?.side = p.home }
+        case .home:
+            standAt(0)
+            if k >= 1 { next(.out); openEar() }
+        case .out:
+            let b = k - 1
+            standAt(1 + 2.1 * b * b * b + 1.1 * b * b)          // a little too far, then back, as when he changes side
+            if k >= 1 { peekaboo = nil; standAt(1) }
+        }
+    }
+
+    /// Hide-and-seek stopped short: at home at once (the notch opens from there), or only his side back (he is taken, he
+    /// leaves the notch).
+    private func endPeekaboo(place: Bool = true) {
+        guard let p = peekaboo else { return }
+        peekaboo = nil
+        notch?.side = p.home
+        if act == .wave { start(.idle, CACurrentMediaTime(), 1) }
+        guard place else { return }
+        standAt(1)
+        openEar()
     }
 
     /// Their pictures (2 MB each) stay a minute, for next time.
@@ -1644,9 +1718,16 @@ final class Bot: NSObject {
             if !at { shut = false }
             knocking = at && !shut && !pressed && !mouseIsDown && !menuUp ? knocking ?? now : nil
             if let k = knocking, now - k > 0.15 {
+                endPeekaboo()
                 opened = Opened(all: true, since: now, inside: now)
                 ClaudeUsage.shared.refresh {}
-            } else if !asks.isEmpty, !menuUp, mayDrop(asks, now), swap == nil, stand == wantedStand(), stand.guest == nil || now - guestSince > 0.6 {      // (time to see who comes)
+                // Asleep in his ear: your pointer came to see him. He wakes up in the opened notch, where you see it; and
+                // here too, quietly, to be awake once it closes.
+                if act == .sleep || act == .stretch {
+                    opened?.nap = act == .sleep ? .asleep : .waking
+                    if act == .sleep { start(.idle, now, 3) }
+                }
+            } else if !asks.isEmpty, !menuUp, mayDrop(asks, now), swap == nil, peekaboo == nil, stand == wantedStand(), stand.guest == nil || now - guestSince > 0.6 {      // (time to see who comes)
                 opened = Opened(all: false, since: now, inside: now, slow: 1.6)
             } else { return }
             knocking = nil
@@ -1725,7 +1806,7 @@ final class Bot: NSObject {
     private func showTeam(_ now: Double) {
         guard let o = opened, let n = notch else { return }
         let p = teamPlan(o, n, card: stack.soloSize.height), pixel = style == .pixel
-        let members = cast.order.isEmpty ? [TeamMember(alone: wantedHero, pixel: pixel)]
+        let members = cast.order.isEmpty ? [TeamMember(alone: wantedHero, pixel: pixel, nap: reduceMotion ? .awake : o.nap, roams: !reduceMotion)]
             : cast.order.compactMap { id in stack.model(id).map { TeamMember($0, cast.roles[id] ?? wantedHero, pixel: pixel) } }
         let first = members.first { $0.hero == (stand.guest ?? wantedHero) && p.cells[$0.id] != nil }, b = standing ?? build
         team.show(n, ear: earRect.width, p, members, chosen: o.chosen, extra: stack.extra, o.all ? figures(o.chosen) : [],
@@ -1740,7 +1821,15 @@ final class Bot: NSObject {
         }
         let mine = team.frame.contains(mouse) && !bubbleHovered
         if team.window.ignoresMouseEvents == mine { team.window.ignoresMouseEvents = !mine }
+        // Alone, he walks to under your pointer, wherever it is across the notch.
+        if let c = team.cells[""], let w = c.window {
+            let f = team.frame.insetBy(dx: -40, dy: -40)
+            let aim = f.contains(mouse) ? c.convert(w.convertPoint(fromScreen: mouse), from: nil).x : nil
+            teamWalks = c.roam(aim: aim, now: now, dt: now - teamTick)
+        } else { teamWalks = false }
+        teamTick = now
     }
+    private var teamTick = 0.0
 
     private func closeTeam(animated: Bool = true) {
         knocking = nil
@@ -1753,6 +1842,7 @@ final class Bot: NSObject {
         // The one who had taken his place went in with the others: he comes back himself.
         if stand.guest != nil { comeOutOfNotch(Stand(side: stand.side), CACurrentMediaTime()) }
         team.close(ear: earRect.width, animated: animated && !reduceMotion)
+        teamWalks = false
         lastMoving = CACurrentMediaTime()
         lastSig = nil
         forgetTeam()
@@ -1792,7 +1882,8 @@ final class Bot: NSObject {
     /// For `GET /state`.
     var notchState: [String: Any] {
         ["encoche": notch.map { "\(Int($0.notch.width)) × \(Int($0.notch.height)) pt" } ?? "aucune sur ces écrans", "dedans": inNotch, "chez_lui": livesInNotch,
-         "oreille_pt": ear.isOpen ? Int(spriteRect.width) : 0, "cote": stand.side > 0 ? "droite" : "gauche", "cote_choisi": notchSide.rawValue,
+         "oreille_pt": ear.isOpen ? Int(spriteRect.width) : 0, "cote": stand.side > 0 ? "droite" : "gauche",
+         "cachecache": peekaboo?.phase.rawValue ?? "", "cote_oreille": (notch?.side ?? 1) > 0 ? "droite" : "gauche", "cote_choisi": notchSide.rawValue,
          "debout": !inNotch ? "" : stand.who == .nobody ? "personne" : stand.guest?.rawValue ?? wantedHero.rawValue, "derriere": inNotch && stand.who == .nobody, "change": swap != nil || lookBesideAt < .infinity, "place_libre_pt": freeSeen.map { ["droite": Double($0.right), "gauche": $0.left.map(Double.init) ?? -1] } ?? [:],
          "languette": tongue.saying, "anneau": ear.isOpen ? ear.marks.ring ?? 0 : 0, "points": ear.isOpen ? ear.marks.dots.map(\.rawValue) : [], "attend_une_pause": opened == nil && asked != nil, "ecran": NotchSpot.described ?? "", "pas_de_grille_pt": Double(unit), "en_route": beam != nil ? "téléportation" : leapIn != nil ? "d'un bond" : "non",
          "ouverte": opened.map { $0.all ? "toute l'équipe" : "sur celle qui t'attend" } ?? "non", "detail": opened?.chosen ?? "",
@@ -2919,9 +3010,9 @@ final class Bot: NSObject {
         // (60 ticks a second from 160 points away, so the fade starts on time). A text selection, a window
         // dragged at the other end of the screen leave his loop as it was.
         let moving = act == .walk || act == .dragged || act == .dance || act == .wave || act == .stretch || act == .oops
-            || slide != nil || jumpH > 0 || (opened.map { now - $0.since < 0.3 * $0.slow } ?? false) || beam != nil || leapIn != nil || growing != nil || swap != nil || isDragging || mouseIsDown || (pressed && pointerNear)
+            || slide != nil || jumpH > 0 || (opened.map { now - $0.since < 0.3 * $0.slow } ?? false) || beam != nil || leapIn != nil || growing != nil || swap != nil || peekaboo != nil || isDragging || mouseIsDown || (pressed && pointerNear)
             || abs(winAlpha - fade) > 0.01 || bodyAlpha != bodyFade
-            || deskRun != nil || lookUp != lookUpTarget || feeling == .party || feeling == .dizzy || dizzyFromDrag || stack.gliding
+            || deskRun != nil || lookUp != lookUpTarget || feeling == .party || feeling == .dizzy || dizzyFromDrag || stack.gliding || teamWalks
         if moving { lastMoving = now }
         // Calm, with the pointer away from him and nothing on show, 15 ticks a second keep his breathing and
         // gaze smooth. Back to 30 as the pointer comes near (it is still 160 points away), while his speech
@@ -2999,7 +3090,7 @@ final class Bot: NSObject {
     private func update3D(_ now: Double) {
         guard let b = bip3D else { return }
         let mood = face3D(now)
-        let busy = act == .walk || act == .dragged || act == .dance || act == .wave || act == .stretch || act == .oops
+        let busy = act == .walk || act == .dragged || act == .dance || act == .wave || act == .stretch || act == .oops || peekaboo != nil
             || (slide != nil && !hiding) || jumpH > 0 || deskRun != nil || lookUp != lookUpTarget || mood.confetti || mood.dizzy
         let cap: Double = busy ? 60 : (act == .sleep ? 15 : 30)
         let dt = CGFloat(min(0.1, now - last3D))
@@ -3020,7 +3111,27 @@ final class Bot: NSObject {
         f.cheer = act == .code && now < cheerUntil
         f.sway = pointerNear
         f.blinkOf = pose.eyes == .closed ? blinkOf : nil
+        if let p = peekaboo { peekabooPose(&f, p, now) }
         b.update(f)
+    }
+
+    /// Hide-and-seek: he runs behind the camera and back, sideways; out at the other side, surprised for a moment.
+    private func peekabooPose(_ f: inout Bip3DFrame, _ p: (phase: Peekaboo, start: Double, home: CGFloat), _ now: Double) {
+        let t = now - p.start
+        switch p.phase {
+        case .hide, .back, .out:
+            f.act = .walk
+            f.running = p.phase != .out
+            f.stride = 1
+            // In, towards the notch; out, away from it (his side then: home, or the other one while he peeks).
+            f.walkDirX = p.phase == .hide ? -p.home : p.home
+        case .peek where t < 0.5:
+            f.pose.eyes = .wide
+            f.pose.lookX = -p.home * 0.7
+            f.mood.brows = .up
+            f.mood.mouth = .o
+        default: break
+        }
     }
 
     /// What his 3D face shows: brows and a mouth for what he is doing, and the feeling of the moment.
@@ -3526,7 +3637,8 @@ final class Bot: NSObject {
             // Nobody to wake up for (you are away, or the screen is locked or dark): the nap goes on, quietly,
             // until you are back (see `cameBack`). Nothing that happens on the lock screen wakes him.
             if now > actEnd, unseen || idle >= Self.awayAfter { wakeOnAnyInput = true; actEnd = now + 3600 }
-            let near = !unseen && hypot(mouse.x - pos.x, mouse.y - (pos.y + 4 * unit)) < 140
+            // (In the notch, your pointer near him opens it, and he wakes up in there: see `updateTeam`.)
+            let near = !unseen && !inNotch && hypot(mouse.x - pos.x, mouse.y - (pos.y + 4 * unit)) < 140
             // Any input since he last looked, so that a single key wakes him. From 15 ticks a second up, 0.3 s
             // covers it (macOS's counters are read at most every 0.2 s: `userIdle`); dozing, at 4, the last tick
             // may be 0.25 s ago or more.

@@ -144,6 +144,7 @@ struct French: Texts {
     let allowButton = "Autoriser"
     let denyButton = "Refuser"
     let foldCard = "Replier la carte"
+    let closeBubble = "Faire disparaître"
     let otherAnswer = "Autre réponse…"
     let typeAnswer = "Écris ta réponse, puis Entrée"
     let sendButton = "Envoyer"

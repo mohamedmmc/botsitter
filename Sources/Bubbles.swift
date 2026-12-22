@@ -367,6 +367,15 @@ final class SessionBubble: GlassPill {
     private var shownOptions: [Int: OptionLook] = [:]      // by button: -1 for `otherButton`
     /// "–", at the card's top right: puts it away (see `BubbleStack.putAway`).
     private let foldMark = NSImageView()
+    /// "✕", on what a finished session (or one stopped on an error) says: puts it away without going to Claude.
+    private let closeMark = NSImageView()
+    /// The room it takes on their line.
+    private static let closeRoom: CGFloat = 22
+    /// At the start of the line rather than its end: in a column on his left, a bubble opens leftwards from under the
+    /// pointer, which would be on the ✕ at once, and a click meant for the session would put it away.
+    var closeLeads = false { didSet { if closeLeads != oldValue { refresh(relayout: true) } } }
+    private var closable: Bool { (mode == .capsule || mode == .note) && Self.isOver(model) }
+    private static func isOver(_ m: BubbleModel) -> Bool { m.state == .done || m.state == .error }
     private var pressed = Zone.card
     private var armedAsk: UUID?
     private var armed = false
@@ -383,6 +392,8 @@ final class SessionBubble: GlassPill {
     var onClick: ((String) -> Void)?
     /// A click on the card's "–".
     var onFold: ((String) -> Void)?
+    /// A click on the "✕".
+    var onClose: ((String) -> Void)?
     /// Session, request, allowed?
     var onAnswer: ((String, UUID, Bool) -> Void)?
     /// Session, request, an answer to each question.
@@ -426,10 +437,12 @@ final class SessionBubble: GlassPill {
         TextHeight.style(detailField, .detail)          // code: monospaced (`detailCode`)
         detailField.textColor = .secondaryLabelColor
         detailField.isHidden = true
-        foldMark.image = NSImage(systemSymbolName: "minus", accessibilityDescription: txt.foldCard)?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
-        foldMark.contentTintColor = .secondaryLabelColor
-        foldMark.isHidden = true
+        for (v, sign, words) in [(foldMark, "minus", txt.foldCard), (closeMark, "xmark", txt.closeBubble)] {
+            v.image = NSImage(systemSymbolName: sign, accessibilityDescription: words)?
+                .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+            v.contentTintColor = .secondaryLabelColor
+            v.isHidden = true
+        }
         for (b, allow) in [(denyButton, false), (allowButton, true)] {
             b.bezelStyle = .push
             b.controlSize = .regular
@@ -461,7 +474,7 @@ final class SessionBubble: GlassPill {
         stepField.textColor = .secondaryLabelColor
         stepField.alignment = .right
         stepField.isHidden = true
-        for v in [icon, spinner, titleField, foldMark, bodyField, hintField, stepField, detailField] + answerButtons as [NSView] {
+        for v in [icon, spinner, titleField, foldMark, closeMark, bodyField, hintField, stepField, detailField] + answerButtons as [NSView] {
             content.addSubview(v)
         }
         isHidden = true             // until it has its place
@@ -631,7 +644,7 @@ final class SessionBubble: GlassPill {
             return NSSize(width: Self.orbSize, height: h)
         case .capsule:
             let w = titleField.cell?.cellSize.width ?? titleField.attributedStringValue.size().width + 6
-            return NSSize(width: min(Self.capsuleMax, ceil(w) + 46), height: h)
+            return NSSize(width: min(Self.capsuleMax, ceil(w) + 46 + (closable ? Self.closeRoom : 0)), height: h)
         case .note, .card:
             return NSSize(width: Self.cardWidth, height: h)
         }
@@ -760,6 +773,7 @@ final class SessionBubble: GlassPill {
         let q = answerable ? question : nil, choosing = q != nil
         if !typing { closeField() }
         if Self.show(foldMark, mode == .card) { changed = true }
+        if Self.show(closeMark, closable) { changed = true }
         if Self.show(allowButton, answerable && !choosing) { changed = true }
         if Self.show(denyButton, answerable && !choosing) { changed = true }
         if Self.show(alwaysButton, answerable && !choosing && m.always != nil) { changed = true }
@@ -919,13 +933,12 @@ final class SessionBubble: GlassPill {
         NSAttributedString(string: s, attributes: [.font: nameFont, .foregroundColor: NSColor.labelColor])
     }
     private static func width(_ s: String, _ f: NSFont) -> CGFloat { (s as NSString).size(withAttributes: [.font: f]).width }
-    /// The room for its text in the widest capsule (the icon and the margins, 42, then the field's own, 4).
-    private static let lineRoom = capsuleMax - 46
+    /// The room for its text in the widest capsule (the icon and the margins, 42, then the field's own, 4, and the ✕).
+    private static func lineRoom(_ m: BubbleModel) -> CGFloat { capsuleMax - 46 - (isOver(m) ? closeRoom : 0) }
 
     /// A finish or an error that a capsule would cut.
     private static func overflows(_ m: BubbleModel) -> Bool {
-        guard m.state == .done || m.state == .error else { return false }
-        return width(m.title, nameFont) + width(" · " + m.line, lineFont) > lineRoom
+        isOver(m) && width(m.title, nameFont) + width(" · " + m.line, lineFont) > lineRoom(m)
     }
 
     /// "Name · what it does · 3 min · 2 subagents": the line of the capsule. Too long for the widest one, the
@@ -937,7 +950,7 @@ final class SessionBubble: GlassPill {
         var tail = shownMinutes >= 1 ? " · " + txt.minutes(shownMinutes) : ""
         if m.agents > 0 { tail += " · " + txt.subagents(m.agents) }
         var name = m.title, line = m.line.isEmpty ? "" : " · " + m.line
-        let room = Self.lineRoom - Self.width(tail, Self.lineFont), lineWidth = Self.width(line, Self.lineFont)
+        let room = Self.lineRoom(m) - Self.width(tail, Self.lineFont), lineWidth = Self.width(line, Self.lineFont)
         if Self.width(name, Self.nameFont) + lineWidth > room {
             name = Self.cut(name, to: max(room * 0.55, room - lineWidth), Self.nameFont, middle: true)
             line = Self.cut(line, to: room - Self.width(name, Self.nameFont), Self.lineFont, middle: false)
@@ -974,19 +987,22 @@ final class SessionBubble: GlassPill {
     override func layoutContent() {
         let b = bounds
         let open = b.width > Self.orbSize + 24
+        let close = closable ? Self.closeRoom : 0, lead = closeLeads ? close : 0       // what the ✕ takes, and from where
         switch mode {
         case .orb, .capsule:
-            let ix = open ? 9 : (b.width - 16) / 2
+            let ix = open ? 9 + lead : (b.width - 16) / 2
             icon.frame = NSRect(x: ix, y: (b.height - 16) / 2, width: 16, height: 16)
             spinner.frame = icon.frame
-            titleField.frame = NSRect(x: 31, y: (b.height - 16) / 2, width: max(0, b.width - 42), height: 16)
+            titleField.frame = NSRect(x: 31 + lead, y: (b.height - 16) / 2, width: max(0, b.width - 42 - close), height: 16)
+            closeMark.frame = NSRect(x: closeLeads ? 9 : b.width - 9 - 16, y: (b.height - 16) / 2, width: 16, height: 16)
             Self.fade(titleField, mode == .capsule && open ? 1 : 0)
             for v in [bodyField, hintField, detailField] { Self.fade(v, 0) }
         case .note:
             let top = b.height - 12
-            icon.frame = NSRect(x: 12, y: top - 16, width: 16, height: 16)
+            icon.frame = NSRect(x: 12 + lead, y: top - 16, width: 16, height: 16)
             spinner.frame = icon.frame
-            titleField.frame = NSRect(x: 34, y: top - 16, width: max(0, b.width - 46), height: 16)
+            titleField.frame = NSRect(x: 34 + lead, y: top - 16, width: max(0, b.width - 46 - close), height: 16)
+            closeMark.frame = NSRect(x: closeLeads ? 12 : b.width - 12 - 16, y: top - 16, width: 16, height: 16)
             bodyField.frame = NSRect(x: 14, y: 12, width: max(0, b.width - 28), height: max(0, top - 16 - 4 - 12))
             for v in [titleField, bodyField] { Self.fade(v, 1) }
             for v in [hintField, detailField] { Self.fade(v, 0) }
@@ -1131,16 +1147,18 @@ final class SessionBubble: GlassPill {
         switch down {
         case .card: onClick?(model.id)
         case .fold: onFold?(model.id)
+        case .close: onClose?(model.id)
         case .step: if let f = form, f.step > 0, !f.typing, f.ask != answeredAsk { go(to: f.step - 1) } else { onTouch?() }
         case .answers: onTouch?()
         }
     }
     /// What a click on the card is for. Between the buttons of a question, nothing: a click that just misses one, halfway
     /// through your answers, must not take you to Claude.
-    private enum Zone { case card, fold, step, answers }
+    private enum Zone { case card, fold, close, step, answers }
     private func zone(_ e: NSEvent) -> Zone {
-        guard mode == .card else { return .card }
         let p = content.convert(e.locationInWindow, from: nil)
+        if closable, closeMark.frame.insetBy(dx: -8, dy: -9).contains(p) { return .close }
+        guard mode == .card else { return .card }
         if foldMark.frame.insetBy(dx: -9, dy: -9).contains(p) { return .fold }
         guard question != nil else { return .card }
         if !stepField.isHidden, p.x > stepField.frame.midX - 14, p.y < stepField.frame.maxY + 6 { return .step }
@@ -1222,6 +1240,8 @@ struct ColumnOrder {
 /// falls into place in one step. So no button ever slides under the pointer.
 final class BubbleStack: NSView {
     var onClick: ((String) -> Void)?
+    /// The "✕" of one that finished.
+    var onClose: ((String) -> Void)?
     var onAnswer: ((String, UUID, Bool) -> Void)?
     /// An option picked on a question card: session, request, option. Set by ClaudeLink (there is one column).
     static var onReply: ((String, UUID, [CardReply]) -> Void)?
@@ -1408,6 +1428,7 @@ final class BubbleStack: NSView {
                 let b = SessionBubble(m)
                 b.onClick = { [weak self] id in self?.clicked(id) }
                 b.onFold = { [weak self] id in self?.fold(id) }
+                b.onClose = { [weak self] id in self?.onClose?(id) }
                 b.onAnswer = { [weak self] id, ask, allow in self?.onAnswer?(id, ask, allow) }
                 b.onReply = { id, ask, replies in Self.onReply?(id, ask, replies) }
                 b.onStep = { [weak self] id in self?.stepped(id) }
@@ -1488,6 +1509,7 @@ final class BubbleStack: NSView {
         guard let id = solo, let b = bubbles[id] else { return false }
         let now = Date(), over = b.placed && b.frame.contains(mouse)
         if !b.growsDown { b.growsDown = true }
+        if b.closeLeads { b.closeLeads = false }        // (it opens under him, not under the pointer)
         // (The same card as beside him: its detail under its buttons once the pointer is on it.)
         let look: SessionBubble.Look = b.model.state != .waiting ? .init(mode: .note)
             : .init(mode: .card, expanded: over && b.model.detail != nil, option: over ? b.noteOption(at: mouse) : nil)
@@ -1691,6 +1713,7 @@ final class BubbleStack: NSView {
         for id in order {
             guard let b = bubbles[id] else { continue }
             if b.growsDown != downward { b.growsDown = downward; changed = true }
+            if b.closeLeads != (side < 0) { b.closeLeads = side < 0; changed = true }
             looks[id] = wanted(b, over: hovered == id, mouse, now)
         }
         if !column.isEmpty, moving || changed || looks.contains(where: { bubbles[$0.key]?.look != $0.value }) { fit(&looks, hovered) }
@@ -1765,6 +1788,7 @@ final class BubbleStack: NSView {
         let l = label ?? SessionBubble(b.model)
         if label == nil {
             l.onClick = { [weak self] id in self?.clicked(id) }
+            l.onClose = { [weak self] id in self?.onClose?(id) }
             addSubview(l)
             label = l
         }

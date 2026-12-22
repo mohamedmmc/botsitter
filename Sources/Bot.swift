@@ -123,6 +123,8 @@ final class Bot: NSObject {
     }
     var onHomeChanged: ((CGPoint) -> Void)?
     var onSessionClick: ((String) -> Void)?
+    /// The "✕" of a finished session.
+    var onSessionClose: ((String) -> Void)?
     /// Allow / Deny on a session's card: session, request, allowed?
     var onSessionAnswer: ((String, UUID, Bool) -> Void)?
 
@@ -544,6 +546,7 @@ final class Bot: NSObject {
         container.addSubview(stack)
         window.contentView = container
         stack.onClick = { [weak self] id in self?.onSessionClick?(id) }
+        stack.onClose = { [weak self] id in self?.onSessionClose?(id) }
         stack.onAnswer = { [weak self] id, ask, allow in self?.onSessionAnswer?(id, ask, allow) }
         stack.onMore = { [weak self] in self?.openMenu() }
         stack.onFold = { [weak self] in self?.shut = true; self?.closeTeam() }

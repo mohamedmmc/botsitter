@@ -144,6 +144,7 @@ struct English: Texts {
     let allowButton = "Allow"
     let denyButton = "Deny"
     let foldCard = "Fold the card"
+    let closeBubble = "Dismiss"
     let otherAnswer = "Something else…"
     let typeAnswer = "Type your answer, then Return"
     let sendButton = "Send"

@@ -524,7 +524,11 @@ final class Bot: NSObject {
         d["regard_haut"] = lookUpTarget > 0.5 ? "oui (Mission Control ouvert)" : "non"
         d["couche_fixe"] = fixedSpace?.contains(window) == true ? "oui (reste à l'écran pendant le swipe)"
             : onTop ? "non (indisponible sur ce macOS)" : "non (mode « sur le bureau »)"
-        if let f = fixedSpace { d["couche_fixe_ressorti_des_bureaux"] = f.desktopExits }
+        if let f = fixedSpace {
+            d["couche_fixe_ressorti_des_bureaux"] = f.desktopExits
+            d["couche_fixe_refaite"] = f.renewedAt.map { "\(f.renewals) fois, la dernière à \(Self.clock.string(from: $0)) (les écrans ont changé)" }
+                ?? "jamais (les écrans n'ont pas changé)"
+        }
         return d
     }
 
@@ -758,7 +762,25 @@ final class Bot: NSObject {
         }
     }
 
+    /// His spaces made again once the screens have settled (see `FixedSpace.renew`): a cable or a USB display adapter
+    /// sends several changes in a row, the last one counts. Until then he may be gone for that second.
+    static let spacesRenewDelay = 1.0
+    private var renewSpaces: DispatchWorkItem?
+
+    private func renewSpacesSoon() {
+        renewSpaces?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.renewSpaces = nil
+            self.fixedSpace?.renew()
+            self.lockScene?.renewSpace()
+        }
+        renewSpaces = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.spacesRenewDelay, execute: w)
+    }
+
     func screensChanged() {
+        renewSpacesSoon()
         if hide != nil {                                    // the edge he hid past may be gone: the next look decides
             hide = nil; dodge = nil; slide = nil
             if act == .peek { start(.idle, CACurrentMediaTime(), 1) }

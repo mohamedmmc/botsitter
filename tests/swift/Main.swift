@@ -368,6 +368,10 @@ func run(_ c: [String]) -> Any {
     case "unseen": bot.tUnseen(c[1] == "1"); return "ok"
     case "lock": bot.tLock(c[1], c[2] == "1"); return "ok"     // verrou, economiseur, heure ou veille
     case "locked": return bot.tLockInfo
+    case "ecrans":              // les écrans changent c[1] fois de suite, comme quand on change un câble
+        for _ in 0..<Int(c[1])! { NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp) }
+        return "ok"
+    case "espace": return bot.tSpace
     case "lockstill": tStill = c[1] == "1"; return "ok"
     case "video": bot.tVideo(c[1] == "1"); return "ok"
     case "foreign":             // ces connexions (« port local:port distant ») viennent-elles de ton compte ?

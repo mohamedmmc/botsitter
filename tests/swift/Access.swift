@@ -76,6 +76,14 @@ extension Bot {
         followLock()
     }
     var tLockInfo: [String: Any] { lockState.merging(lockScene?.tInfo ?? [:]) { a, _ in a } }
+    /// Son espace à lui (et celui de l'écran verrouillé, s'il a servi) : son numéro, combien de fois il a été refait, si sa
+    /// fenêtre y est, et si macOS la dit à l'écran.
+    var tSpace: [String: Any] {
+        let seen = (CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(window.windowNumber)) as? [[String: Any]])?
+            .first?[kCGWindowIsOnscreen as String] as? Bool ?? false
+        return ["id": fixedSpace.map { String($0.tID) } ?? "", "refait": fixedSpace?.renewals ?? -1, "dedans": fixedSpace?.contains(window) ?? false,
+                "a_l_ecran": seen, "verrou_id": lockScene.map { String($0.tSpaceID) } ?? "", "verrou_refait": lockScene?.tSpaceRenewals ?? -1]
+    }
     /// Tout ce que ce personnage peut dire, par moment.
     var tVoice: [String: [String]] {
         Dictionary(uniqueKeysWithValues: Mirror(reflecting: voice).children.map { ($0.label!, $0.value as? [String] ?? [$0.value as! String]) })
@@ -169,6 +177,8 @@ extension AnswerField { var tText: NSTextView { text } }
 //// LockScreen.swift
 var tStill = false
 extension LockScene {
+    var tSpaceID: UInt64 { space.tID }
+    var tSpaceRenewals: Int { space.renewals }
     private static func all(_ v: NSView) -> [NSView] { v.subviews.flatMap { [$0] + all($0) } }
     var tInfo: [String: Any] {
         let f = window.frame, views = window.contentView.map(Self.all) ?? []
@@ -204,3 +214,6 @@ extension VideoMark { var tDisc: NSView { contentView! } }
 
 //// Team.swift
 extension NotchTeam { var tPath: CGPath? { (shape.presentation() ?? shape).path } }
+
+//// Spaces.swift
+extension FixedSpace { var tID: UInt64 { id } }

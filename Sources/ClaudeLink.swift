@@ -1362,11 +1362,16 @@ final class ClaudeLink {
     /// Clicking a session's bubble: bring its window forward, and put away a finished (or failed) one.
     func openFromBubble(_ id: String) {
         open(sessionID: id)
-        if let s = sessions[id], s.state == .done || s.failure != nil {
-            if s.state == .done { s.state = .idle }
-            s.failure = nil
-            changed()
-        }
+        putAway(id)
+    }
+
+    /// Its "✕": a finished (or failed) one goes, you stay where you are. Nothing is told to Claude; the session comes
+    /// back as soon as it works again.
+    func putAway(_ id: String) {
+        guard let s = sessions[id], s.state == .done || s.failure != nil else { return }
+        if s.state == .done { s.state = .idle }
+        s.failure = nil
+        changed()
     }
 
     // MARK: - Permission requests answered on the card

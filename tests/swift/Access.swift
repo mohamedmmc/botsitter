@@ -104,6 +104,7 @@ extension SessionBubble {
         case "step": return stepField.isHidden ? nil : (content, stepField.frame)
         case "gap": return (content, NSRect(x: 14, y: buttonsY(height: bounds.height) + 24, width: 252, height: 6))     // entre deux boutons
         case "fold": return mode == .card ? (content, foldMark.frame) : nil
+        case "close": return closeMark.isHidden ? nil : (content, closeMark.frame)
         case "card": return (self, mode == .orb ? bounds : NSRect(x: 14, y: bounds.maxY - 24, width: 60, height: 14))
         default: b = n.hasPrefix("option") ? optionButtons[Int(n.dropFirst(6))!] : nil
         }
@@ -116,7 +117,7 @@ extension SessionBubble {
          "always": alwaysButton.isHidden ? "" : alwaysButton.title, "options": optionButtons.filter { !$0.isHidden }.map(\.title),
          "options_on": optionButtons.contains { !$0.isHidden && $0.isEnabled }, "prises": form.map { $0.replies[$0.step].picked.sorted() } ?? [],
          "autre": otherButton.isHidden ? "" : otherButton.title, "envoyer": sendButton.isHidden ? "" : sendButton.title, "envoyer_on": sendButton.isEnabled,
-         "etape": stepField.isHidden ? "" : stepField.stringValue, "note": detailField.isHidden ? "" : detailField.stringValue,
+         "etape": stepField.isHidden ? "" : stepField.stringValue, "croix": closeMark.isHidden ? [] : tPlace(closeMark.frame, content), "note": detailField.isHidden ? "" : detailField.stringValue,
          "place": tPlace(frame, superview), "champ": field.map { [$0.frame.minX, $0.frame.minY, $0.frame.maxX, $0.frame.maxY].map(Double.init) } ?? [],
          "ecrit": field?.tText.string ?? "", "clavier": field?.isKeyWindow ?? false]
     }

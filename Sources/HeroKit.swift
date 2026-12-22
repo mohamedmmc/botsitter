@@ -20,7 +20,12 @@ func smooth(_ a: CGFloat, _ b: CGFloat, _ x: CGFloat) -> CGFloat {
 /// From colour `a` (`k` 0) to colour `b` (1).
 func blend(_ a: Int, _ b: Int, _ k: CGFloat) -> Int {
     let q = clamp(k, 0, 1)
-    func c(_ s: Int) -> Int { Int((CGFloat(a >> s & 255) * (1 - q) + CGFloat(b >> s & 255) * q).rounded()) }
+    func c(_ s: Int) -> Int {
+        let x: CGFloat = CGFloat((a >> s) & 255)
+        let y: CGFloat = CGFloat((b >> s) & 255)
+        let v: CGFloat = x * (1 - q) + y * q
+        return Int(v.rounded())
+    }
     return c(16) << 16 | c(8) << 8 | c(0)
 }
 extension SCNNode {

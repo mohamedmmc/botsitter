@@ -388,17 +388,19 @@ final class Bip3D {
         pixelSize = px
         let w = max(1, Int(px.width)), h = max(1, Int(px.height))
         metal.drawableSize = CGSize(width: w, height: h)
+        // Memoryless needs a tile-based GPU (Apple silicon). Intel and AMD GPUs reject it: use .private there.
+        let storage: MTLStorageMode = device.supportsFamily(.apple1) ? .memoryless : .private
         let cd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: w, height: h, mipmapped: false)
         cd.textureType = .type2DMultisample
         cd.sampleCount = 4
         cd.usage = .renderTarget
-        cd.storageMode = .memoryless
+        cd.storageMode = storage
         msaaColor = device.makeTexture(descriptor: cd)
         let dd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: w, height: h, mipmapped: false)
         dd.textureType = .type2DMultisample
         dd.sampleCount = 4
         dd.usage = .renderTarget
-        dd.storageMode = .memoryless
+        dd.storageMode = storage
         msaaDepth = device.makeTexture(descriptor: dd)
         lidTexture = nil
     }

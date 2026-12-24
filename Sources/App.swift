@@ -78,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bot.onSessionClick = { [weak self] id in self?.link.openFromBubble(id) }
         bot.onSessionClose = { [weak self] id in self?.link.putAway(id) }
         bot.contextOf = { [weak self] id in self?.link.context(of: id) }
-        bot.isInFront = { [weak self] id in self?.link.isInFront(id) ?? false }
+        bot.inView = { [weak self] id in self?.link.inView(id) ?? .no }
         bot.onSessionAnswer = { [weak self] id, ask, allow in self?.link.answer(sessionID: id, ask: ask, allow: allow) }
         bot.onAlertClick = { [weak self] in self?.link.openMostRelevant() }
         watchTermination()

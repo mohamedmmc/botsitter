@@ -55,7 +55,7 @@ row(2); check('réglages, à droite : il y va, menus ou pas', until(inside, 3), 
 
 story('cache-cache derrière la caméra'); barre(300, 300); x0 = info()['x']; EDGE = MID - 92.5        # (le bord gauche de l'encoche)
 def hide_and_seek(s=4):
-    until(lambda: info()['act'] in ('idle', 'look', 'think'), 40)       # (il s'étire ou fait la sieste tout seul : il n'y joue pas)
+    until(lambda: (lambda i: i['act'] in ('idle', 'look', 'think') and not i['emotion'])(info()), 40)       # (il s'étire, fait la sieste ou boit son café tout seul : il n'y joue pas)
     bip('cachecache'); T, t0 = [], time.time()
     while time.time() - t0 < s: n = N(); T.append((round(time.time() - t0, 2), n['cachecache'], n['cote_oreille'], info()['x'], info()['act'], n['oreille']))
     return T

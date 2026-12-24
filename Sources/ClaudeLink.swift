@@ -909,7 +909,8 @@ final class ClaudeLink {
     /// Claude needs you: the sound and the raised hand, unless nobody is in front of that session.
     private func needsYou(_ s: ClaudeSession, urgent: Bool) {
         let urgent = urgent && !s.unattended
-        bot.claudeNeedsYou(urgent: urgent, quiet: urgent && watching(s))
+        let view = urgent ? inView(s) : .no
+        bot.claudeNeedsYou(urgent: urgent, quiet: view != .no && Self.secondsSinceInput() < 5, seen: view == .yes)
     }
 
     func handle(_ e: ClaudeEvent) {
@@ -2146,18 +2147,16 @@ final class ClaudeLink {
         }
     }
 
-    /// You are in this very session right now: its app is in front, you touched the Mac in the last 5 s, and it is
-    /// the one you wrote to last there (an app holds several sessions: another tab's request is not before your
-    /// eyes). Bip's card still shows, without the sound. Only looked at when a request comes (one question to
-    /// macOS, nothing kept running).
-    private func watching(_ s: ClaudeSession) -> Bool { Self.secondsSinceInput() < 5 && isInFront(s) }
-
-    /// Its app is in front, and it is the one you wrote to last there.
-    private func isInFront(_ s: ClaudeSession) -> Bool {
-        guard let app = s.appBundleID, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == app else { return false }
-        return Self.isLastWritten(s, among: sessions.values.filter { $0.appBundleID == app })
+    /// You have this very session before your eyes: its app is in front, and shows it (an app holds several sessions:
+    /// another tab's request is not before your eyes). The Claude app says which one; of another app, Bip only knows
+    /// which one you wrote to last. No sound then if you touched the Mac in the last 5 s; and when it is sure, no card.
+    /// Only looked at while a session waits for you or tells you something.
+    private func inView(_ s: ClaudeSession) -> InView {
+        guard let app = s.appBundleID, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == app else { return .no }
+        let there = sessions.values.filter { $0.appBundleID == app }
+        return InView.of(s.title, app: app, last: Self.isLastWritten(s, among: there), alone: !there.contains { $0 !== s && $0.title == s.title })
     }
-    func isInFront(_ id: String) -> Bool { sessions[id].map(isInFront) ?? false }
+    func inView(_ id: String) -> InView { sessions[id].map(inView) ?? .no }
 
     /// Of these sessions, the one you sent a message to last. The only one there is, even if Bip heard no message.
     static func isLastWritten(_ s: ClaudeSession, among all: [ClaudeSession]) -> Bool {

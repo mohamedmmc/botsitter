@@ -446,10 +446,9 @@ final class Bot: NSObject {
     private var freeSide: Stand?
     private var lookBesideAt = Double.infinity
     private var freeSeen: MenuBarRoom.Free?
-    /// The questions that wait for a pause of yours before the notch opens by itself, since when; and whether you have them
-    /// all before your eyes already, in their own apps (looked at every 0.25 s).
+    /// The questions that wait for a pause of yours before the notch opens by itself, since when; and whether you may have
+    /// them all before your eyes already, in their own apps (looked at every 0.25 s; when it is sure: see `lookInView`).
     private var asked: (ids: [String], since: Double, seenAt: Double, seen: Bool)?
-    var isInFront: ((String) -> Bool)?
     /// By teleport (see `Teleport`): into the notch, or out of it to the corner nearest `near`.
     private struct Beam {
         enum Phase { case squash, leaving, arriving, there }
@@ -936,6 +935,8 @@ final class Bot: NSObject {
         lastSessions = models
         // Nobody can see them: kept for when the screen is back, as they are then (see `setUnseen`).
         if unseen { unseenSessions = models; lockScene?.hear(models); return }
+        stack.newsTime = inNotch ? Self.notchNews : SessionBubble.newsTime
+        lookInView(CACurrentMediaTime())
         stack.update(models)
         // A bubble that appears or changes state (finished, needs you): a glance its way.
         var states: [String: BubbleModel.State] = [:]
@@ -943,6 +944,30 @@ final class Bot: NSObject {
         let changed = states.contains { bubbleStates[$0.key] != $0.value }
         bubbleStates = states
         if changed { glanceAt(bubblesAt.x, bubblesAt.y, CACurrentMediaTime()) }
+    }
+
+    /// Tiny in the notch, his bubbles put away: what a session has just finished says stays longer there.
+    private static let notchNews: TimeInterval = 15
+
+    /// Whether you have a session before your eyes. What it asks is there already: no card, no raised hand, until you go
+    /// elsewhere. Looked at when one asks or finishes, then every 0.3 s while it has something to tell you.
+    var inView: ((String) -> InView)?
+    private var viewAt = 0.0, allInView = false
+
+    private func lookInView(_ now: Double) {
+        viewAt = now
+        let waiting = lastSessions.filter { $0.state == .waiting }.map(\.id)
+        let news = !inNotch ? [] : lastSessions.filter { $0.state != .waiting && $0.state != .working && (bubbleStates[$0.id] != $0.state || stack.tells($0.id)) }.map(\.id)
+        var ids = Set((waiting + news).filter { inView?($0) == .yes })
+        // The card under your pointer, or that you are writing on, stays.
+        if stack.held || stack.typing { ids.subtract(Set(stack.waitingIDs).subtracting(stack.inView)) }
+        stack.see(ids)
+        let all = !waiting.isEmpty && ids.isSuperset(of: waiting)
+        guard all != allInView else { return }
+        allInView = all
+        guard claudeMode == .waiting else { return }
+        alertAcknowledged = all
+        if all { if act == .alert { start(.idle, now, 2) } } else if act != .alert, act != .dragged, !movingAside { start(.alert, now, .infinity) }
     }
 
     /// New desktop. After a swipe he was already running: the slide is over, he brakes. Keyboard, Dock or
@@ -1618,7 +1643,7 @@ final class Bot: NSObject {
         let other: CGFloat = -stand.side, need = n.ear(build, marks: ear.marks.width).width
         let free = freeSeen.map { other > 0 ? $0.right >= need : $0.left.map { $0 >= need } ?? true } ?? true
         let calm = [.idle, .look, .think].contains(act) && feeling == nil && swap == nil && opened == nil && knocking == nil && stand == wantedStand() && stand.who == .him
-            && stack.waitingIDs.isEmpty && !reduceMotion && !dozing && !menuUp && !mouseIsDown && !filmAway
+            && stack.waitingIDs.isEmpty && stack.isHidden && !reduceMotion && !dozing && !menuUp && !mouseIsDown && !filmAway
             && userIdle(now) < 60 && !spriteRect.union(n.notch).insetBy(dx: -160, dy: -80).contains(mouse)
         guard calm, free else {
             nextPeekaboo = now + 20             // another try soon
@@ -1756,7 +1781,7 @@ final class Bot: NSObject {
         if let c = o.chosen, !cast.order.contains(c) { o.chosen = nil }
         // A question is shown at once, unless you are reading something else.
         if let first = asks.first, !inside, !stack.typing, !asks.contains(o.chosen ?? "") { o.chosen = first }
-        if o.chosen == nil { o.chosen = asks.first ?? cast.order.first }
+        if o.chosen == nil { o.chosen = asks.first ?? cast.order.first { stack.inView.contains($0) && stack.model($0)?.state == .waiting } ?? cast.order.first }
         // On another one for a moment: not on your way from him to his card, across the others.
         if o.all, inside, !stack.typing, let c = team.cell(at: m), c != o.chosen, cast.order.contains(c) {
             if o.aim?.id != c || fast { o.aim = (c, now) }
@@ -1766,15 +1791,15 @@ final class Bot: NSObject {
     }
 
     /// Not in the middle of your sentence: it waits for a pause in your typing, 10 s at most. Nor over the very session that
-    /// asks, its question before your eyes: until you go to another app, 30 s at most. Meanwhile his hand is up and its dot
-    /// red, and your pointer opens it at once.
+    /// asks, if you may have its question before your eyes: until you go to another app, 30 s at most. Meanwhile his hand is
+    /// up and its dot red, and your pointer opens it at once.
     private func mayDrop(_ asks: [String], _ now: Double) -> Bool {
         var a = asked ?? ([], now, -1, false)
         if asks.contains(where: { !a.ids.contains($0) }) {
             a = (asks, now, -1, false)
             cachedIdle.at = -1                  // the keyboard is read again: you may have just begun to type
         }
-        if now - a.seenAt > 0.25 { (a.seenAt, a.seen) = (now, asks.allSatisfy { isInFront?($0) ?? false }) }
+        if now - a.seenAt > 0.25 { (a.seenAt, a.seen) = (now, asks.allSatisfy { (inView?($0) ?? .no) != .no }) }
         asked = a
         return !(now - a.since < 10 && keyIdle(now) < 1.5 || now - a.since < 30 && a.seen)
     }
@@ -2667,7 +2692,7 @@ final class Bot: NSObject {
     var columnState: [String: Any] {
         ["en_arc": stack.gathered, "place_ecran_pt": stack.room < 1e6 ? Int(stack.room) : -1, "fenetre_agrandie_pt": Int(columnExtra),
          "hauteur_colonne_pt": Int(stack.reach), "cartes_repliees": stack.folded.sorted(),
-         "cartes_rangees": stack.putAway, "ordre": stack.order, "tenue_par_la_souris": stack.held]
+         "cartes_rangees": stack.putAway, "sous_tes_yeux": stack.inView.sorted(), "ordre": stack.order, "tenue_par_la_souris": stack.held]
     }
     /// Since when the column has needed less room: the window shrinks back a moment later, once a card on
     /// its way out has gone.
@@ -2803,6 +2828,8 @@ final class Bot: NSObject {
         if beam != nil || leapIn != nil { stack.isHidden = true; return }
         if inNotch {            // at rest, he is alone there: they come out under your pointer, or with news
             let now = CACurrentMediaTime()
+            // A question has his place: what another session has just finished says waits for it.
+            if opened.map({ !$0.all }) ?? (asked != nil || tongue.isOpen) { stack.tellLater(by: min(1, tickGap)) }
             if let o = opened {                 // its card, once the black is there for it
                 let wait = now - o.since < (reduceMotion ? 0 : 0.18 * o.slow)
                 if stack.isHidden, !wait, !reduceMotion, let l = stack.layer {
@@ -2872,6 +2899,7 @@ final class Bot: NSObject {
         updateStand(now)
         updateLimits(now)
         let pressing = NSEvent.pressedMouseButtons & 1 != 0
+        if !unseen, now - viewAt > 0.3, claudeMode == .waiting || (inNotch && stack.telling) { lookInView(now) }
         updateTeam(now, m, pressed: pressing, fast: moved > 500 * max(0.008, tickGap))
         let over = opened == nil && !hiding && !filmAway && !bubbleHovered && beam == nil && leapIn == nil && spriteRect.insetBy(dx: -2, dy: -2).contains(m)
 
@@ -4547,15 +4575,16 @@ final class Bot: NSObject {
     }
 
     /// Claude needs an answer: one sound, Bip turns to the session's card and raises a hand. No chasing.
-    /// `quiet`: you are in the session's own app right now (`ClaudeLink.watching`), its request before your
-    /// eyes: no sound, the rest as usual.
-    func claudeNeedsYou(urgent: Bool, quiet: Bool = false) {
+    /// `quiet`: you are in the session's own app right now (`ClaudeLink.inView`), its request before your
+    /// eyes: no sound, the rest as usual. `seen`: it is sure, so no raised hand either.
+    func claudeNeedsYou(urgent: Bool, quiet: Bool = false, seen: Bool = false) {
         guard urgent else { return }
         let now = CACurrentMediaTime()
         lastExcite = now
         alertSound = !soundEnabled ? "coupé (son désactivé)" : video.playing && onTop ? "coupé (vidéo en plein écran)" : quiet ? "coupé (tu étais dans l'app de la session)"
             : quietInFocus && Focus.on ? "coupé (Concentration)" : "joué"
         if alertSound == "joué" { NSSound(named: "Glass")?.play() }
+        if seen { return }
         alertAcknowledged = false
         if act != .dragged && act != .alert && !movingAside {      // moving aside: he raises his hand once there
             start(.alert, now, .infinity)

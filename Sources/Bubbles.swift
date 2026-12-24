@@ -332,7 +332,9 @@ final class SessionBubble: GlassPill {
     enum Mode { case orb, capsule, note, card }
     private(set) var model: BubbleModel
     var mode: Mode = .orb { didSet { if mode != oldValue { refresh(relayout: true) } } }
-    var announceUntil: Date?
+    private(set) var announceUntil: Date?
+    private var toldAt: Date?
+    static let newsTime: TimeInterval = 6
 
     /// In the notch, it goes ahead in Claude's orange, as the rest of it.
     override var flat: Bool { didSet { for b in [allowButton, sendButton] { b.bezelColor = flat ? WorkDots.orange : .controlAccentColor } } }
@@ -486,17 +488,28 @@ final class SessionBubble: GlassPill {
 
     /// A new model for this session. True when its size may change (an orb's never does: it shows no text).
     @discardableResult
-    func apply(_ m: BubbleModel) -> Bool {
+    func apply(_ m: BubbleModel, news stay: TimeInterval = newsTime) -> Bool {
         let old = model
         model = m
         if (m.state == .done || m.state == .error) && (old.state != m.state || old.line != m.line) {
-            announceUntil = Date().addingTimeInterval(6)
+            let now = Date()
+            (toldAt, announceUntil) = (now, now.addingTimeInterval(stay))
         }
         guard m != old else { return false }
         wordy = Self.overflows(m)
         renewForm()
         refresh()
         return mode != .orb
+    }
+
+    var tells: Bool { announceUntil.map { $0 > Date() } ?? false }
+    /// You have that session before your eyes: no longer than usual.
+    func tellLess() { if tells, let t = toldAt { announceUntil = min(announceUntil!, t.addingTimeInterval(Self.newsTime)) } }
+    /// It could not be seen for that long: that much later.
+    func tellLater(by t: TimeInterval) {
+        guard tells else { return }
+        toldAt?.addTimeInterval(t)
+        announceUntil?.addTimeInterval(t)
     }
 
     // MARK: Claude's questions
@@ -1285,11 +1298,21 @@ final class BubbleStack: NSView {
     /// else. With the request each was showing, to tell a new one.
     private var putAwayCards: [String: (ask: UUID?, line: String)] = [:]
     var putAway: [String] { putAwayCards.keys.sorted() }
+    /// The sessions you have before your eyes in Claude (see `InView`): what they ask is there already, so their cards are
+    /// put away too, until you go elsewhere. Except those you opened all the same, with a click on their "?".
+    private(set) var inView: Set<String> = []
+    private var recalled: [String: (ask: UUID?, line: String)] = [:]
+    private func isAway(_ id: String) -> Bool { putAwayCards[id] != nil || (inView.contains(id) && recalled[id] == nil) }
+    /// How long what a session has just finished says stays there by itself.
+    var newsTime = SessionBubble.newsTime
     /// The sessions that wait for you, their card not put away.
-    private var waitingCards: Set<String> { Set(cardHeights.keys.filter { putAwayCards[$0] == nil }) }
+    private var waitingCards: Set<String> { Set(cardHeights.keys.filter { !isAway($0) }) }
     var waitingShown: Bool { !waitingCards.isEmpty }
     /// One of them has news you have not read yet: it has just finished.
-    var telling: Bool { let now = Date(); return bubbles.values.contains { $0.announceUntil.map { $0 > now } ?? false } }
+    var telling: Bool { bubbles.values.contains(where: \.tells) }
+    func tells(_ id: String) -> Bool { bubbles[id]?.tells ?? false }
+    /// Nobody could see it for that long (a question had his place): its time starts again from there.
+    func tellLater(by t: TimeInterval) { for b in bubbles.values { b.tellLater(by: t) } }
     /// A click on "+N".
     var onMore: (() -> Void)?
 
@@ -1412,8 +1435,9 @@ final class BubbleStack: NSView {
         }
         // Put away until something new is asked. A request the hook gave up on is the same one, without its id.
         for m in models {
-            guard let f = putAwayCards[m.id] else { continue }
-            if m.state != .waiting || (m.ask != nil ? m.ask != f.ask : m.line != f.line) { putAwayCards[m.id] = nil }
+            func old(_ f: (ask: UUID?, line: String)?) -> Bool { f.map { m.state != .waiting || (m.ask != nil ? m.ask != $0.ask : m.line != $0.line) } ?? false }
+            if old(putAwayCards[m.id]) { putAwayCards[m.id] = nil }
+            if old(recalled[m.id]) { recalled[m.id] = nil }
         }
         putAwayCards = putAwayCards.filter { f in models.contains { $0.id == f.key } }
         if let id = labelled, let m = models.first(where: { $0.id == id }), label?.apply(m) == true { moving = true }
@@ -1423,7 +1447,7 @@ final class BubbleStack: NSView {
         var relayout = false
         for m in shown {
             if let b = bubbles[m.id] {
-                if b.apply(m) { relayout = true }
+                if b.apply(m, news: inView.contains(m.id) ? SessionBubble.newsTime : newsTime) { relayout = true }
             } else {
                 let b = SessionBubble(m)
                 b.onClick = { [weak self] id in self?.clicked(id) }
@@ -1459,9 +1483,20 @@ final class BubbleStack: NSView {
     private func clicked(_ id: String) {
         guard let b = bubbles[id], b.model.state == .waiting, b.mode != .card else { onClick?(id); return }
         putAwayCards[id] = nil
+        if inView.contains(id) { recalled[id] = (b.model.ask, b.model.line) }
         openCard = id
         plan()
         release()
+        moving = true
+    }
+
+    /// The sessions you have before your eyes now.
+    func see(_ ids: Set<String>) {
+        guard ids != inView else { return }
+        inView = ids
+        recalled = recalled.filter { ids.contains($0.key) }
+        for id in ids { bubbles[id]?.tellLess() }
+        plan()
         moving = true
     }
 
@@ -1589,8 +1624,8 @@ final class BubbleStack: NSView {
     /// first) and the others folded into capsules. Worked out from the cards' heights at rest, so hovering a
     /// card never folds another one under the pointer.
     private func plan() {
-        let waiting = order.filter { cardHeights[$0] != nil && putAwayCards[$0] == nil }, alone = perch?.clear != nil
-        let rows = (alone ? waiting : order).map { putAwayCards[$0] == nil ? cardHeights[$0] ?? SessionBubble.orbSize : SessionBubble.orbSize }
+        let waiting = order.filter { cardHeights[$0] != nil && !isAway($0) }, alone = perch?.clear != nil
+        let rows = (alone ? waiting : order).map { !isAway($0) ? cardHeights[$0] ?? SessionBubble.orbSize : SessionBubble.orbSize }
         let full = rows.reduce(0, +) + 8 * CGFloat(max(0, rows.count - 1)) + (overflow.isHidden || alone ? 0 : 8 + 26)
         var fold: Set<String> = []
         if waiting.count > 1, full > room {
@@ -1765,7 +1800,7 @@ final class BubbleStack: NSView {
         let id = b.model.id
         if gathered, !aside.contains(id) { return .init(mode: .orb) }         // its words open past the arc (`openLabel`)
         if b.model.state == .waiting {
-            if putAwayCards[id] != nil { return .init(mode: over ? .capsule : .orb) }
+            if isAway(id) { return .init(mode: over ? .capsule : .orb) }
             if folded.contains(id) { return .init(mode: .capsule) }
             let open = b.model.detail != nil && (over || (held && b.mode == .card && b.expanded))
             return .init(mode: .card, expanded: open, option: over ? b.noteOption(at: mouse) : nil)
@@ -1825,7 +1860,7 @@ final class BubbleStack: NSView {
     /// Where the row would start with every card before it at rest and no gap.
     private func resting(before row: String) -> CGFloat {
         column.prefix { $0 != row }.reduce(0) { y, id in
-            let open = putAwayCards[id] == nil && !folded.contains(id)
+            let open = !isAway(id) && !folded.contains(id)
             return y + (open ? cardHeights[id] ?? SessionBubble.orbSize : SessionBubble.orbSize) + Self.gap
         }
     }

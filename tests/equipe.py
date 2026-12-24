@@ -65,8 +65,25 @@ story('sans te couper'); bip('tape', 3); t0 = time.time(); p = ask(1); check('tu
 check('à ta première pause, elle s’ouvre', bool(until(lambda: T()['ouverte'], 5)) and 4 < time.time() - t0 < 6, f'{time.time() - t0:.1f} s'); bip('tape', 2); time.sleep(1); check('ouverte, elle ne se referme pas quand tu tapes', T()['ouverte']); yes(1, p); check('répondu : fermée, plus de rouge', until(lambda: 'wait' not in dots(), 3), dots())
 hook(3, 'UserPromptSubmit', prompt='a'); hook(3, 'Stop'); check('une autre vient de finir : ses bulles sortent', bool(until(lambda: N()['bulles'], 3))); bip('tape', 60); t0 = time.time(); p = ask(1); check('mais pas la carte qui attend', bool(until(lambda: N()['attend_une_pause'] and not N()['bulles'], 1)) and not any(N()['bulles'] for _ in range(20)), N()['bulles'])
 check('sans pause : dix secondes, pas plus', bool(until(lambda: T()['ouverte'], 14)) and 9 < time.time() - t0 < 12, f'{time.time() - t0:.1f} s'); bip('tape', -1e6); yes(1, p)
-bip('devant', 1); p = ask(2); until(lambda: 'wait' in dots(), 3); time.sleep(2); check('la session est déjà sous tes yeux : elle reste fermée', not T()['ouverte'] and N()['attend_une_pause']); check('la souris l’ouvre tout de suite', bool(knock())); check('et elle se referme derrière elle', leave())
-bip('devant', 0); check('tu vas dans une autre app : elle s’ouvre', bool(until(lambda: T()['ouverte'], 2))); yes(2, p)
+bip('devant', sid(2), 'peut-être'); p = ask(2); until(lambda: 'wait' in dots(), 3); time.sleep(2); check('la session est peut-être sous tes yeux : elle reste fermée', not T()['ouverte'] and N()['attend_une_pause']); check('la souris l’ouvre tout de suite', bool(knock())); check('et elle se referme derrière elle', leave())
+bip('devant'); check('tu vas dans une autre app : elle s’ouvre', bool(until(lambda: T()['ouverte'], 2))); yes(2, p)
+
+story('dans la bonne discussion'); says = lambda i: bip('rows')['mot'].get('id') == sid(i); on = lambda: N()['debout']; hand = lambda: info()['act'] == 'alert'
+bip('devant', sid(2)); p = ask(2); check('sa question est déjà sous tes yeux : son point au rouge', bool(until(lambda: 'wait' in dots(), 3))); F = [(T()['ouverte'], on(), hand()) for _ in range(40) if not time.sleep(.05)]
+check('et rien d’autre : ni ouverte, ni son personnage, ni la main levée', F == [(False, 'bip', False)] * len(F), sorted(set(F)))
+bip('devant'); check('tu vas ailleurs : elle s’ouvre', bool(until(lambda: T()['ouverte'], 3)) and T()['choisi'] == sid(2)); check('la main levée', hand(), info()['act'])
+bip('devant', sid(2)); check('tu y reviens : elle se referme', shut()); check('et lui revient', bool(until(lambda: on() == 'bip' and not hand(), 3)), [on(), info()['act']])
+check('la souris l’ouvre sur elle', bool(knock()) and T()['choisi'] == sid(2) and bool(bip.card(sid(2)))); check('et elle se referme derrière elle', leave())
+p2 = ask(1); check('une autre demande : elle s’ouvre, sur l’autre', bool(until(lambda: T()['ouverte'], 5)) and T()['choisi'] == sid(1), T()['choisi']); yes(1, p2)
+hook(3, 'UserPromptSubmit', prompt='a'); hook(3, 'Stop'); check('une autre finit : elle le dit quand même, sans la carte', bool(until(lambda: N()['bulles'] and says(3), 3)) and row(2)['mode'] == 'orb', [bip('rows')['mot'].get('id'), row(2).get('mode')])
+bip('devant'); until(lambda: T()['ouverte'], 5); yes(2, p); until(lambda: not N()['bulles'], 20)
+
+story('le temps de lire'); told = lambda s: until(lambda: not N()['bulles'], s, .02)
+hook(3, 'UserPromptSubmit', prompt='a'); hook(3, 'Stop'); until(lambda: N()['bulles'], 3); t0 = time.time(); told(20); check('ce qu’elle a fini reste une quinzaine de secondes', 14 < time.time() - t0 < 17, f'{time.time() - t0:.1f} s')
+hook(3, 'UserPromptSubmit', prompt='a'); bip('devant', sid(3)); hook(3, 'Stop'); until(lambda: N()['bulles'], 3); t0 = time.time(); told(20); check('sous tes yeux : six, comme avant', 5 < time.time() - t0 < 8, f'{time.time() - t0:.1f} s'); bip('devant')
+hook(3, 'UserPromptSubmit', prompt='a'); hook(3, 'Stop'); until(lambda: N()['bulles'], 3); time.sleep(8); bip('devant', sid(3)); t0 = time.time(); told(9); check('tu y vas : elle n’insiste pas', time.time() - t0 < 2, f'{time.time() - t0:.1f} s'); bip('devant')
+p = ask(1); until(lambda: T()['ouverte'], 5); hook(3, 'UserPromptSubmit', prompt='a'); hook(3, 'Stop'); time.sleep(16); check('pendant une question, elle attend', T()['ouverte'] and T()['choisi'] == sid(1)); yes(1, p)
+check('et le dit après ta réponse', bool(until(lambda: N()['bulles'] and says(3), 3)), bip('rows')['mot'].get('id')); t0 = time.time(); told(20); check('en entier', time.time() - t0 > 12, f'{time.time() - t0:.1f} s')
 
 story('le relais'); R = who() if knock() else {}; leave(); on = lambda: N()['debout']; check('au repos, c’est lui', until(lambda: on() == 'bip' and N()['alpha'] == 1, 3), on())
 bip('tape', 4); p = ask(2); check('une session demande : son personnage prend sa place', bool(until(lambda: on() == R['2'] != 'bip', 3)), [on(), R]); time.sleep(.6); n = N(); check('lui n’y est plus, l’encoche attend ta pause', n['alpha'] == 0 and n['ouverte'] == 'non' and n['oreille_pt'] > 30, n)

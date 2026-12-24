@@ -79,6 +79,16 @@ over(0); check('rien sous « Autre réponse »', bool(until(lambda: row()['note'
 bip('opened'); click('gap'); check('entre deux boutons : rien ne s’ouvre', bip('opened') == [] and silent(p)); click('card'); check('sur le titre : la session s’ouvre', len(bip('opened')) == 1); gone(p)
 until(lambda: row().get('mode') != 'card', 3)
 
+story('dans la bonne discussion'); bip.far(); hand = lambda: bip('bot')['act'] == 'alert'; bip('devant', S); p = ask(1, 40, 'AskUserQuestion', questions=[BASE]); until(lambda: row().get('mode'), 3)
+F = [(row().get('mode'), hand()) for _ in range(30) if not time.sleep(.05)]; check('la question est déjà sous tes yeux : une pastille, ni carte ni main levée', F == [('orb', False)] * len(F) and silent(p), sorted(set(map(str, F))))
+bip('devant'); check('tu vas ailleurs : la carte s’ouvre', bool(bip.card(S, 3)) and row()['options'] == ['SQLite', 'Postgres', 'MySQL'] and hand(), row()['mode'])
+bip('devant', S); check('tu y reviens : elle se range', bool(until(lambda: row()['mode'] == 'orb' and not hand(), 3)), row()['mode'])
+click('card'); check('un clic sur sa pastille l’ouvre quand même', bool(bip.card(S, 3))); time.sleep(1); bip.far(); time.sleep(.8); check('et elle reste', row()['mode'] == 'card', row()['mode']); gone(p); until(lambda: row().get('mode') != 'card', 3)
+p = ask(1, 40, 'AskUserQuestion', questions=[TOOLS]); until(lambda: bip('bot') and row().get('mode'), 3); time.sleep(.8); check('la question suivante, elle, ne s’ouvre pas', row()['mode'] == 'orb', row()['mode'])
+bip('devant'); bip.card(S, 3); click('other'); until(lambda: row()['champ'], 3); bip('devant', S); time.sleep(1); check('ta réponse à moitié écrite : la carte reste', bool(row()['champ'])); bip('type', S, 'touche', 'échap'); bip.far(); check('le champ fermé, elle se range', bool(until(lambda: row()['mode'] == 'orb', 4)), row()['mode'])
+bip('devant', S, 'peut-être'); check('pas sûr que tu l’aies sous les yeux : la carte est là', bool(bip.card(S, 3))); bip('devant'); gone(p); until(lambda: row().get('mode') != 'card', 3)
+check('le nom de la discussion, dans le titre de la fenêtre de Claude', [bip('titre', t) for t in ('Panier qui se vide — Claude', 'a — b — Claude', 'Claude', ' — Claude', '')] == ['Panier qui se vide', 'a — b', '', '', ''])
+
 story('répondu dans Claude pendant que tu écris'); p = asked(BASE); click('other'); until(lambda: row()['champ'], 3); bip('type', S, 'abc')
 gone(p); check('le champ se ferme, la carte aussi', bool(until(lambda: not row().get('champ') and row().get('mode') != 'card', 4)), row().get('mode'))
 p = asked(BASE); check('une nouvelle question : on repart de zéro', len(row()['options']) == 3); click('other'); until(lambda: row()['champ'], 3); check('le champ est vide', row()['ecrit'] == '')

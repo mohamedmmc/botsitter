@@ -176,7 +176,10 @@ func run(_ c: [String]) -> Any {
     case "plustard": bot.tLater(Double(c[1])!); return "ok"                       // c[1] secondes ont passé : des limites sont reparties à zéro
     case "dixminutes": _ = spin(5) { !ClaudeUsage.shared.tBusy }; bot.tLookLimits(); return "ok"      // dix minutes ont passé depuis qu'il a regardé les limites (la réponse d'avant est donc là)
     case "tape": tTyped = CACurrentMediaTime() + Double(c[1])!; return "ok"      // tu tapes au clavier, encore c[1] secondes
-    case "devant": bot.isInFront = { _ in c[1] == "1" }; return "ok"             // tu as sous les yeux la session qui demande
+    case "titre": return InView.name(inTitle: c[1]) ?? ""
+    case "devant":              // la session que tu as sous les yeux (« peut-être » : son app est devant, sans dire laquelle elle montre), ou aucune
+        let who = c.count > 1 ? c[1] : "", sure = c.count < 3
+        bot.inView = { $0 == who ? sure ? .yes : .maybe : .no }; return "ok"
     case "barre":               // les points libres à droite, puis à gauche de l'encoche (-1 : on ne sait pas ; « cachée » : pas de barre), comme si tu changeais d'app
         tFree = c[1] == "cachée" ? nil : .init(right: CGFloat(Double(c[1])!), left: c[2] == "-1" ? nil : CGFloat(Double(c[2])!))
         bot.tLookBeside()

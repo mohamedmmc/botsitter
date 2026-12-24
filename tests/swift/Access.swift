@@ -77,7 +77,7 @@ extension Bot {
         let v = screen(for: pos).visible
         let b = footprint(pos)
         return ["act": "\(act)", "perso": hero.rawValue, "style": style.rawValue, "corps": [b.minX, b.minY, b.maxX, b.maxY].map(Double.init), "x": Double(pos.x), "y": Double(pos.y), "parole": bubble?.text ?? "", "alpha": tAlpha,
-                "coin": inNotch ? "" : cornerName, "haut": Double(screen(for: pos).frame.maxY), "cache": tHiding, "pastille": tMark != nil, "son": alertSound,
+                "coin": inNotch ? "" : cornerName, "haut": Double(screen(for: pos).frame.maxY), "cache": tHiding, "pastille": tMark != nil, "son": alertSound, "emotion": feeling != nil,
                 "confettis": face3D(CACurrentMediaTime()).confetti, "souris_prise": !window.ignoresMouseEvents,
                 "bornes": [v.minX, v.minY, v.maxX, v.maxY].map(Double.init)]
     }

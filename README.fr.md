@@ -46,6 +46,8 @@ Claude veut lancer une commande ? Bip te montre laquelle. Clique sur **Autoriser
   <img src="docs/images/fr/encoche.webp" width="840" alt="L'encoche ouverte : quatre personnages côte à côte, un par session Claude, avec ce que fait chacun">
 </p>
 
+**Tu utilises aussi Claude Duet ?** Allume **Suivre Claude Duet** dans le menu de Bip › **Réglages…** › **Claude** (éteint au départ). Duet a sa propre bulle, avec une vague violette quand il travaille. Quand Duet te demande quelque chose, tu peux répondre sur sa carte.
+
 ## 🚀 L'installer en 3 étapes
 
 ### 1. Colle cette ligne dans le Terminal
@@ -135,6 +137,13 @@ Un petit anneau rouge au-dessus ? Tu approches d'une limite de ton forfait Claud
 
 - **Surveillance de l'entrée** : pour courir avec toi quand tu changes de bureau. Il suit ce geste, pas ce que tu tapes.
 - **Enregistrement de l'écran** : pour voir s'il cache quelque chose, et se pousser. Il regarde juste sous lui, ou la barre des menus quand il vit dans l'encoche, sans rien garder ni envoyer.
+</details>
+
+<details>
+<summary><b>Que faut-il pour suivre Claude Duet ?</b></summary>
+<br>
+
+Duet travaille sur les ordinateurs d'Anthropic : Bip lit donc sa fenêtre sur ton Mac, ce qui demande l'autorisation **Accessibilité**. Elle permettrait aussi à une app de cliquer et d'écrire : Bip lit, et ne clique que quand tu cliques : il presse dans Duet la réponse choisie sur sa carte. Il n'écrit rien et ne garde rien. Une longue question se répond dans Duet. La fenêtre de Duet doit rester ouverte, et dans une autre langue que l'anglais il voit sa conversation travailler et finir, pas ses tâches, ni qu'il t'attend.
 </details>
 
 <details>

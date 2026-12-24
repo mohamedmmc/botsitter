@@ -43,6 +43,13 @@ swap('VideoWatch.swift', 'private func set(_ on: Bool) {', 'private func set(_ o
 # MacBook Pro de fin 2026 (58 × 31). Ce que la barre des menus a de libre à côté : ce que dit l'essai (commande « barre »).
 swap('Notch.swift', 'private static func cutout(_ s: NSScreen) -> NSRect? {', f'private static func cutout(_ s: NSScreen) -> NSRect? {{\n        guard {ENV}["ENCOCHE"] != nil, s == NSScreen.screens.first else {{ return nil }}\n        if s.frame.width > 0 {{ return {ENV}["ENCOCHE"] == "ile" ? NSRect(x: s.frame.midX - 29, y: s.frame.maxY - 31, width: 58, height: 31) : NSRect(x: (s.frame.midX - 92.5).rounded(), y: s.frame.maxY - 32, width: 185, height: 32) }}')
 swap('MenuBarRoom.swift', '_ done: @escaping (Free?) -> Void) {\n        let top', '_ done: @escaping (Free?) -> Void) {\n        if tLooks >= 0 { tLooks += 1; DispatchQueue.main.async { done(tFree) }; return }\n        let top')
+# Claude Duet : jamais le vrai. Installé quand l'essai le dit (DUET), sa fenêtre donnée par la commande « duet ».
+swap('DuetWatch.swift', 'static var installed: Bool { NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) != nil }', f'static var installed: Bool {{ {ENV}["DUET"] != nil }}')
+swap('DuetWatch.swift', 'static var allowed: Bool { AXIsProcessTrusted() }', 'static var allowed: Bool { true }')
+swap('DuetWatch.swift', 'static func ask() { _ =', 'static func ask() {} ; private static func tUnused() { _ =')
+swap('DuetWatch.swift', 'private func start() {', 'private func start() {}\n    private func tStart() {')
+# Le bouton de sa carte, qu'il presserait : noté, avec ce qu'on ouvrirait.
+swap('DuetWatch.swift', 'func press(_ option: String, of card: Card, done: @escaping (Bool) -> Void) {', 'func press(_ option: String, of card: Card, done: @escaping (Bool) -> Void) {\n        opened.append("duet " + option); done(true) }\n    private func tPress(_ option: String, of card: Card, done: @escaping (Bool) -> Void) {')
 # Un Bip « installé », seul, dont les réglages restent en mémoire.
 swap('Setup.swift', 'let p = Bundle.main.bundlePath', 'let p = NSHomeDirectory() + "/Applications/Bip"')
 p = out + '/Variant.swift'; s = open(p).read()

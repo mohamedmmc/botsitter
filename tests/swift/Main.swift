@@ -361,6 +361,16 @@ func run(_ c: [String]) -> Any {
         menu.popUp(positioning: nil, at: NSPoint(x: 80, y: 600), in: nil)
         return seen
     case "maj": return ["raté": SelfUpdate.shared.trouble ?? "", "en_cours": SelfUpdate.shared.running, "lancé": launched] as [String: Any]
+    case "duet":                // sa fenêtre en JSON ({role, id, label, value, title, children}), « off » : on ne le suit plus, ou rien : fermée
+        if c.count > 1, c[1] == "off" { delegate.setWatchDuet(false); _ = spin(0.3); return "ok" }
+        func node(_ o: [String: Any]) -> DuetWatch.Node {
+            func s(_ k: String) -> String { o[k] as? String ?? "" }
+            return .init(role: s("role"), id: s("id"), label: s("label"), value: s("value"), title: s("title"),
+                         children: (o["children"] as? [[String: Any]] ?? []).map(node))
+        }
+        delegate.tDuet((c.count > 1 ? try? JSONSerialization.jsonObject(with: Data(c[1].utf8)) as? [String: Any] : nil).map(node))
+        _ = spin(0.3)
+        return "\(delegate.tBot.claudeMode)"       // ce que Bip lui-même en retient
     case "opened": defer { opened = [] }; return opened      // ce que Bip aurait ouvert (terminal, page web)
     // MARK: ce que macOS lui dirait
     case "reduce": bot.tReduce(c[1] == "1"); return "ok"

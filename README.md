@@ -46,6 +46,8 @@ Claude wants to run a command? Bip shows you which one. Click **Allow** or **Den
   <img src="docs/images/en/encoche.webp" width="840" alt="The notch, open: four characters side by side, one per Claude session, with what each one is doing">
 </p>
 
+**Use Claude Duet too?** Turn on **Watch Claude Duet** in Bip's menu › **Settings…** › **Claude** (off by default). Duet gets its own bubble, with a violet wave while it works. When Duet asks you something, you can answer on his card.
+
 ## 🚀 Install in 3 steps
 
 ### 1. Paste this in Terminal
@@ -135,6 +137,13 @@ A small red ring above them? You're close to a limit of your Claude plan. Bip te
 
 - **Input Monitoring**: to run along with you when you switch desktops. He follows that gesture, not what you type.
 - **Screen Recording**: to see if he's covering something, and move over. He only looks right beneath himself, or at the menu bar when he lives in the notch, and never keeps or sends anything.
+</details>
+
+<details>
+<summary><b>What does watching Claude Duet take?</b></summary>
+<br>
+
+Duet works on Anthropic's computers, so Bip reads its window on your Mac, which takes the **Accessibility** permission. That permission would also let an app click and type: Bip reads, and clicks only when you do, pressing in Duet the answer you picked on his card. He types nothing and keeps nothing. A long question is answered in Duet. Duet's window has to stay open, and in a language other than English he sees its chat work and finish, not its tasks, nor that it waits for you.
 </details>
 
 <details>

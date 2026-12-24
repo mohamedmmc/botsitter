@@ -180,6 +180,11 @@ protocol Texts {
     func writeFailed(_ file: String, _ reason: String) -> String
     func settingsChanging(_ file: String) -> String   // another program kept rewriting it
 
+    // MARK: Claude Duet (Settings › Claude)
+    var watchDuet: String { get }
+    var watchDuetNote: String { get }        // what it shows, and the permission it takes
+    var watchDuetBlind: String { get }       // on, without that permission
+
     // MARK: Claude sessions (bubbles, menu)
     var thinking: String { get }
     var waitingForAnswer: String { get }

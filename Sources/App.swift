@@ -82,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bot.onSessionAnswer = { [weak self] id, ask, allow in self?.link.answer(sessionID: id, ask: ask, allow: allow) }
         bot.onAlertClick = { [weak self] in self?.link.openMostRelevant() }
         watchTermination()
+        link.duetWatch.on = watchesDuet
         Variant.takeOver { [weak self] in self?.link.start() }
         if let v = SelfUpdate.arrived() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.bot.greet(txt.updated(v)) }
@@ -182,7 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .waiting: button.contentTintColor = .systemRed
             }
         }
-        let n = link.sessions.count
+        let n = link.claudeSessions.count
         let tip = (n == 0 ? Variant.name : "\(Variant.name) · \(txt.sessions(n))") + (badge.isHidden ? "" : "\n" + txt.updateAsk)
         if tip != button.toolTip { button.toolTip = tip }
     }
@@ -278,7 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Plugged in, or hearing a session all the same (plugged in by hand, in another folder than ~/.claude).
     func claudeConnected(_ hook: ClaudeHook.State) -> Bool {
-        hook.hooked || (!unplugged && (link?.isAlive == true || link?.sessions.isEmpty == false))
+        hook.hooked || (!unplugged && (link?.isAlive == true || link?.claudeSessions.isEmpty == false))
     }
 
     /// One line on Claude for the menu header, and its color.
@@ -287,12 +288,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard claudeConnected(hook) else { return (txt.claudeNotConnected, .systemOrange, txt.nothingHeardHint) }
         if hook.hooked, hook.hooksDisabled { return (txt.hooksDisabled, .systemOrange, txt.hooksDisabledHint) }
         guard let link else { return (txt.noSession, .tertiaryLabelColor, nil) }
-        let n = link.sessions.count
+        let n = link.claudeSessions.count
         switch link.overall {
         case .waiting: return (txt.claudeNeedsYou, .systemRed, nil)
         case .working:
             // How many work, out of how many open: a session done or idle is not working.
-            let busy = link.sessions.values.filter { $0.state == .working || $0.compactingSince != nil }.count
+            let busy = link.claudeSessions.filter { $0.state == .working || $0.compactingSince != nil }.count
             return (n > 1 ? "\(txt.claudeWorking) · \(txt.workingSessions(busy, of: n))" : txt.claudeWorking, Palette.body, nil)
         case .idle:
             if n > 0 { return (txt.sessions(n), .systemGreen, nil) }
@@ -516,6 +517,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func setOnTop(_ on: Bool) {
         defaults.set(on, forKey: "onTop")
         bot.setOnTop(on)
+    }
+
+    var watchesDuet: Bool { defaults.bool(forKey: "watchDuet") }        // off until you turn it on
+    func setWatchDuet(_ on: Bool) {
+        defaults.set(on, forKey: "watchDuet")
+        if on && !DuetWatch.allowed { DuetWatch.ask() }
+        link.duetWatch.on = on
+        if !on { link.forgetDuet() }
     }
 
     func setTalks(_ on: Bool) {

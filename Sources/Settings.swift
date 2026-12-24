@@ -277,6 +277,16 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                  + txt.claudeTooOldHint(old.event, needed: old.needed.map(String.init).joined(separator: ".")), gap: 12)
         }
 
+        if DuetWatch.installed {
+            let blind = app.watchesDuet && !DuetWatch.allowed
+            place(SettingsGroup(width: width, rows: [
+                toggle(txt.watchDuet, blind ? txt.watchDuetBlind : txt.watchDuetNote, on: app.watchesDuet) { [weak self] on in
+                    self?.app.setWatchDuet(on)
+                    self?.later()
+                },
+            ]), gap: 14)
+        }
+
         let limits = ClaudeUsage.shared.limits.prefix(4)
         if !limits.isEmpty {
             caption(txt.usageLimits)

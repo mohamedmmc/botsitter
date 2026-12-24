@@ -15,6 +15,7 @@ struct BubbleModel: Equatable {
     var detailIsCode = false     // the detail is code, already cut into rows (`ClaudeLink.codeExcerpt`): monospaced
     var agents = 0               // subagents at work, shown while you hover the bubble
     var always: String? = nil    // "Always allow" button: its title, the exact rule in it (`AlwaysAllow`); nil: no button
+    var duet = false             // Claude Duet, not a Claude Code session: a violet wave at work
 }
 
 /// How often the bubbles really changed something on their glass (`/state` → `verre`): each change makes the
@@ -189,6 +190,17 @@ class GlassPill: NSView {
 /// twice a second did it twice a second for every working session, shown or not, Bip hidden or not.
 final class WorkDots: NSView {
     static let orange = NSColor(srgbRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)
+    /// Claude Duet's wave, to tell it from your Claude Code sessions.
+    static let violet = NSColor(srgbRed: 0.55, green: 0.40, blue: 0.93, alpha: 1)
+    /// Claude Duet at work: a looped wave instead of the dots, still like them.
+    var wave = false {
+        didSet {
+            guard wave != oldValue else { return }
+            dots.forEach { $0.isHidden = wave }
+            curl.isHidden = !wave
+        }
+    }
+    private let curl = CAShapeLayer()
     private let dots = (0..<3).map { _ in CALayer() }
 
     override init(frame: NSRect) {
@@ -199,6 +211,13 @@ final class WorkDots: NSView {
             d.cornerRadius = 2.25
             layer?.addSublayer(d)
         }
+        curl.fillColor = nil
+        curl.strokeColor = Self.violet.cgColor
+        curl.lineWidth = 1.6
+        curl.lineCap = .round
+        curl.lineJoin = .round
+        curl.isHidden = true
+        layer?.addSublayer(curl)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -209,7 +228,24 @@ final class WorkDots: NSView {
         for (i, d) in dots.enumerated() {
             d.frame = CGRect(x: bounds.midX - 8.25 + CGFloat(i) * 6, y: bounds.midY - 2.25, width: 4.5, height: 4.5)
         }
+        curl.frame = bounds
+        curl.path = Self.loops(in: CGRect(x: bounds.midX - 10.5, y: bounds.midY - 4.5, width: 21, height: 9))
         CATransaction.commit()
+    }
+
+    /// Duet's sign, drawn in one stroke: a small loop, a larger one, a tail on each side. Stretched into `r`.
+    private static func loops(in r: CGRect) -> CGPath {
+        // Measured on a 1205 × 420 drawing, y downwards: each curve is its two controls, then its end.
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + (x - 380) / 1205 * r.width, y: r.maxY - (y - 775) / 420 * r.height) }
+        let path = CGMutablePath()
+        path.move(to: p(380, 1120))
+        for c: [CGFloat] in [[420, 1175, 590, 1150, 690, 1070], [770, 1000, 830, 920, 825, 850], [820, 785, 750, 790, 715, 835],
+                             [675, 885, 665, 960, 680, 1010], [710, 1105, 810, 1170, 920, 1170], [1010, 1170, 1085, 1135, 1140, 1065],
+                             [1200, 990, 1225, 940, 1212, 870], [1195, 775, 1090, 765, 1045, 825], [985, 900, 955, 995, 990, 1065],
+                             [1030, 1145, 1120, 1190, 1240, 1190], [1400, 1190, 1470, 1120, 1585, 1000]] {
+            path.addCurve(to: p(c[4], c[5]), control1: p(c[0], c[1]), control2: p(c[2], c[3]))
+        }
+        return path
     }
 }
 
@@ -684,9 +720,9 @@ final class SessionBubble: GlassPill {
     private var buttonRows: Int {
         guard model.ask != nil else { return 0 }
         guard let q = question else { return model.always != nil ? 2 : 1 }
-        return q.options.count + Self.rowsUnder(q)
+        return q.options.count + rowsUnder(q)
     }
-    private static func rowsUnder(_ q: CardQuestion) -> Int { q.several ? 2 : 1 }
+    private func rowsUnder(_ q: CardQuestion) -> Int { model.duet ? 0 : q.several ? 2 : 1 }     // Duet's: its answers only
 
     private static let alwaysFont = NSFont.systemFont(ofSize: 11)
     /// The "Always allow" button's title, with its whole rule and where it is kept; nil (no button) when that
@@ -744,7 +780,8 @@ final class SessionBubble: GlassPill {
     func noteOption(at p: NSPoint) -> Int? {
         guard mode == .card, let q = question, !typing, frame.width > Self.cardWidth * 0.8,
               p.x >= frame.minX + 14, p.x <= frame.maxX - 14 else { return nil }
-        let n = q.options.count, k = Int(floor((p.y - frame.minY - buttonsY(height: frame.height) + 3) / 30)) - Self.rowsUnder(q)
+        let n = q.options.count, above: CGFloat = p.y - frame.minY - buttonsY(height: frame.height)
+        let k = Int(floor((above + 3) / 30)) - rowsUnder(q)
         guard (0..<n).contains(k) else { return nil }
         let i = n - 1 - k                    // the first option is on top
         return notes.indices.contains(i) && !notes[i].isEmpty ? i : nil
@@ -761,6 +798,7 @@ final class SessionBubble: GlassPill {
         let m = model
         var changed = relayout
         setPlain(mode == .orb)
+        spinner.wave = m.duet
         if shownState != m.state {
             shownState = m.state
             changed = true
@@ -798,7 +836,7 @@ final class SessionBubble: GlassPill {
                 dress(b, i, OptionLook(title: q.options[i], box: q.several, picked: f.replies[f.step].picked.contains(i)), "square")
             }
         }
-        if Self.show(otherButton, choosing && !typing) { changed = true }
+        if Self.show(otherButton, choosing && !typing && !m.duet) { changed = true }
         if Self.show(sendButton, typing || q?.several == true) { changed = true }
         if Self.show(backButton, typing) { changed = true }
         if Self.show(stepField, choosing && m.questions.count > 1) { changed = true }
@@ -1049,7 +1087,7 @@ final class SessionBubble: GlassPill {
             // Claude's question: one option per row, the first on top, then your own words, then "Send".
             if let q = question {
                 func line(_ k: Int) -> NSRect { NSRect(x: 14, y: row + CGFloat(k) * 30, width: max(0, b.width - 28), height: 24) }
-                for (i, o) in optionButtons.enumerated() where i < q.options.count { o.frame = line(q.options.count - 1 - i + Self.rowsUnder(q)) }
+                for (i, o) in optionButtons.enumerated() where i < q.options.count { o.frame = line(q.options.count - 1 - i + rowsUnder(q)) }
                 otherButton.frame = line(q.several ? 1 : 0)
                 sendButton.frame = typing ? allowButton.frame : line(0)
                 backButton.frame = denyButton.frame

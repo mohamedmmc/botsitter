@@ -55,7 +55,7 @@ rm -rf "$WORK"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 echo "→ Compilation…"
-swiftc -O -swift-version 5 -target arm64-apple-macos13.0 \
+swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.0" \
   -framework AppKit -framework SceneKit -framework Metal -framework ServiceManagement -framework ScreenCaptureKit -framework Intents \
   Sources/*.swift Sources/Lang/*.swift -o "$BIN"
 

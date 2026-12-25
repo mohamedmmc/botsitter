@@ -8,7 +8,10 @@ extension AppDelegate {
 }
 
 //// Bot.swift
-var tMouse = CGPoint(x: -5000, y: -5000), tPressed = 0      // la souris des essais, jamais la vraie
+// La souris des essais, jamais la vraie ; sauf si l'essai le demande (commande « souris »).
+var tReal = false, tSham = (at: CGPoint(x: -5000, y: -5000), held: 0)
+var tMouse: CGPoint { get { tReal ? NSEvent.mouseLocation : tSham.at } set { tSham.at = newValue } }
+var tPressed: Int { get { tReal ? NSEvent.pressedMouseButtons : tSham.held } set { tSham.held = newValue } }
 var tClicked = -1e6                                         // quand le dernier clic a eu lieu
 var tTyped = -1e6                                           // jusqu'à quand l'essai tape au clavier
 func tIdle(_ s: CGEventSourceStateID, eventType: CGEventType) -> Double {
@@ -21,6 +24,8 @@ func tIdle(_ s: CGEventSourceStateID, eventType: CGEventType) -> Double {
 extension Bot {
     var tWindow: NSWindow { window }
     var tStack: BubbleStack { stack }
+    var tHeld: Bool { isDragging || mouseIsDown }
+    var tTeamWindow: NSWindow { team.window }
     var tPos: CGPoint { pos }
     var tJump: Double { Double(jumpH) }
     var tAlpha: Double { Double(window.alphaValue) }

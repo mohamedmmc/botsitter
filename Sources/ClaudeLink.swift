@@ -290,8 +290,10 @@ final class ClaudeSession {
             return t
         }
     }
-    /// Its turn is over, yet it works on: what it left in the background will wake Claude up.
-    var onTasks: Bool { state == .working && endedAt != nil }
+    var leftWork = false         // its last turn ended on that work
+    /// Its turn is over, yet it works on: what it left in the background will wake Claude up. (Not one back to work on your
+    /// answer to a request that came after its turn: that one left nothing, and nothing says when it is done.)
+    var onTasks: Bool { state == .working && leftWork && endedAt != nil }
     var agents: [String: Date] = [:]   // subagents at work, by id
     var agentsEnded: [String: Date] = [:]   // subagents that stopped (for 30 min): a SubagentStart heard late is old news
     var compactingSince: Date?   // compacting its context (PreCompact → PostCompact)
@@ -905,7 +907,7 @@ final class ClaudeLink {
     /// order), or from a subagent left running in the background: it doesn't put the session back to work. A call
     /// never heard of, a moment later, isn't one: a Stop hook of yours sent Claude back to work.
     private func isLeftover(_ e: ClaudeEvent, _ s: ClaudeSession) -> Bool {
-        guard let ended = s.endedAt else { return false }
+        guard let ended = s.endedAt, s.state != .working || s.onTasks else { return false }
         if e.agentID != nil { return true }
         let since = Date().timeIntervalSince(ended)
         if since > 1, e.name == "PreToolUse", let id = e.toolUseID, !s.recentCalls.contains(id) { return false }
@@ -1051,6 +1053,7 @@ final class ClaudeLink {
             // Work goes on in the background: still at work (`onTasks`), no ✓ until the Stop that leaves none.
             if s.tasks.contains(where: { $0.isWork(at: now) }) {
                 if worked == 0 { s.workStart = now }
+                s.leftWork = true
                 s.state = .working
                 bot.claudeTool = .run         // he sits back, as while a command runs
             } else {
@@ -1151,6 +1154,7 @@ final class ClaudeLink {
         s.awaited.removeAll()
         s.announced.removeAll()
         s.compactingSince = nil
+        s.leftWork = false
         s.endedAt = Date()
     }
 
@@ -1225,7 +1229,7 @@ final class ClaudeLink {
         let type = e.notificationType
         // Shown just before an Esc but heard just after it (each hook runs on its own): the round is over.
         // (A subagent's question after the turn, `agent_needs_input`, is no leftover: only the time counts here.)
-        if type != "idle_prompt", type != "quota_auto_resume_fired", let ended = s.endedAt,
+        if type != "idle_prompt", type != "quota_auto_resume_fired", let ended = s.endedAt, s.state != .working || s.onTasks,
            Date().timeIntervalSince(ended) < 5 { return }
         switch type {
         case "permission_prompt",

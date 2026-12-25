@@ -45,6 +45,7 @@ enum SessionStore {
         put("agentHeardAt", s.agentHeardAt)
         put("compactingSince", s.compactingSince)
         put("endedAt", s.endedAt)
+        put("leftWork", s.leftWork)
         put("doneAt", s.doneAt)
         put("seenFrom", s.seenFrom)
         put("noticedAt", s.noticedAt)
@@ -95,6 +96,7 @@ enum SessionStore {
         s.agents = (r["agents"] as? [String: Any] ?? [:]).compactMapValues { date($0) }
         s.compactingSince = date(r["compactingSince"])
         s.endedAt = date(r["endedAt"])
+        s.leftWork = r["leftWork"] as? Bool ?? false
         s.doneAt = date(r["doneAt"])
         s.seenFrom = date(r["seenFrom"])
         s.noticedAt = date(r["noticedAt"])

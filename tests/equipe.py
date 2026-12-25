@@ -119,17 +119,18 @@ bip('tile', 1); check('rappelé dans son coin : elle se referme', shut())
 
 def back(t=3): return bool(until(lambda: (lambda n, i: n['dedans'] and n['en_route'] == 'non' and i['act'] != 'dragged' and not n.get('tenu'))(bip('notch'), info()), t))
 def where(): i = info(); return [i['act'], round(i['x']), round(i['y']), bip('notch')['dedans']]
-story('un clic n’est pas une prise'); bip('tile', 1); until(lambda: bip('notch')['dedans'] and bip('notch')['en_route'] == 'non', 5); bip.far(); time.sleep(.5); knock(); time.sleep(.4); lead = next(k for k, v in T()['equipe'].items() if v['perso'] == 'bip')
+story('un clic n’est pas une prise'); until(lambda: not bip('notch')['dedans'] and bip('notch')['en_route'] == 'non', 5); bip('tile', 1); until(lambda: bip('notch')['dedans'] and bip('notch')['en_route'] == 'non', 5); bip.far(); time.sleep(.5); knock(); time.sleep(.4); lead = next(k for k, v in T()['equipe'].items() if v['perso'] == 'bip')
 bip('opened'); r = bip('geste', lead, 5, -4); check('un clic qui glisse un peu : sa session s’ouvre', r == 'ok' and len(bip('opened')) == 1, r); check('et il ne sort pas', back(.3), where()); bip.far(); time.sleep(.6); back()
 knock(); time.sleep(.4); other = next(k for k, v in T()['equipe'].items() if v['perso'] != 'bip'); bip('opened'); r = bip('geste', other, 5, -4); check('pareil sur un autre que lui', r == 'ok' and len(bip('opened')) == 1, r); bip.far(); shut()
 knock(); time.sleep(.4); bip('opened'); r = bip('geste', lead, 14, -14, 'double'); check('un double clic : une fois sa session, et il ne sort pas', r == 'ok' and len(bip('opened')) == 1 and back(.3), [r, where()]); bip.far(); time.sleep(.6); back()
-knock(); time.sleep(.4); r = bip('geste', lead, 20, -30, 'perdu'); check('lâché sans que macOS le dise, près de l’encoche : il y rentre', r == 'ok' and back(), [r, where()]); bip.far(); time.sleep(.6)
+knock(); time.sleep(.4); r = bip('geste', lead, 20, -30, 'perdu'); check('lâché sans que macOS le dise, près de l’encoche : il y rentre', r == 'ok' and back(), [r, where()]); bip.far(); time.sleep(.6); back()
+knock(); time.sleep(.4); r = bip('geste', lead, 20, -30); check('lâché pour de bon, encore dans le noir : il y rentre aussi', r == 'ok' and back(), [r, where()]); bip.far(); time.sleep(.6)
 if not back(.3): bip('tile', 1); time.sleep(1.5)
 
 # Seulement chez GitHub, ou si on le demande (SOURIS=1 ./tests/run.sh equipe) : la souris de ce Mac est prise quelques secondes.
 if os.environ.get('SOURIS') or os.environ.get('GITHUB_ACTIONS'):
     story('la souris, pour de vrai'); bip.far(); time.sleep(.5)
-    for name, how, wants in (('un clic', (0, 0), 1), ('un clic qui glisse un peu', (5, -4), 1), ('un double clic qui glisse', (14, -14, 'double'), 1), ('sorti d’un rien, puis lâché', (20, -30), 0)):
+    for name, how, wants in (('un clic', (0, 0), 1), ('un clic qui glisse un peu', (5, -4), 1), ('un double clic qui glisse', (14, -14, 'double'), 1), ('sorti d’un rien, puis lâché', (20, -30), 0), ('sa fenêtre ne prend plus la souris en plein geste', (20, -30, 'sourde'), 0)):
         bip('opened'); r = bip('souris', lead, *how)
         if r == 'ne peut pas': break
         check(name + ' : il est chez lui', isinstance(r, dict) and back(1), [r, where()]); n = len(bip('opened')); check(name + (' : sa session s’ouvre' if wants else ' : rien ne s’ouvre'), n == wants, n); bip.far(); time.sleep(1)

@@ -120,7 +120,7 @@ final class TeamCell: NSView {
     var onClick: (() -> Void)?, onMenu: (() -> Void)?
     /// Dragged (the event), then let go. Returns false if he is not to be taken.
     var onGrab: ((NSEvent) -> Bool)?, onDrag: ((NSEvent) -> Void)?, onDrop: ((NSEvent) -> Void)?
-    private var downAt: NSPoint?, taken = false
+    private var downAt: NSPoint?, taken = false, stays = false
     /// Him alone (see `roam(aim:now:dt:)`): what he does, since when, where his feet are, how fast he goes, which way.
     enum Roam: String { case asleep, waking, standing, walking, sitting, waving }
     private(set) var roaming: Roam?
@@ -413,15 +413,20 @@ final class TeamCell: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && frame.contains(point) ? self : nil }
-    override func mouseDown(with e: NSEvent) { downAt = e.locationInWindow; taken = false }
+    /// How far a press slides before it takes him by the hand: any less is a click. (Pressed at the end of a quick gesture,
+    /// a trackpad easily slides 5 or 6 points: he came out from under the notch instead of opening the session.)
+    static let grip: CGFloat = 10
+    /// The second press of a double click takes nobody: the first has opened the session.
+    override func mouseDown(with e: NSEvent) { downAt = e.locationInWindow; taken = false; stays = e.clickCount > 1 }
     override func mouseDragged(with e: NSEvent) {
         if taken { onDrag?(e); return }
-        guard let d = downAt, hypot(e.locationInWindow.x - d.x, e.locationInWindow.y - d.y) > 4 else { return }
-        downAt = nil
+        guard !stays, let d = downAt, hypot(e.locationInWindow.x - d.x, e.locationInWindow.y - d.y) > Self.grip else { return }
         taken = onGrab?(e) ?? false
+        stays = !taken
     }
     override func mouseUp(with e: NSEvent) {
-        if taken { taken = false; onDrop?(e) } else if downAt != nil, e.clickCount < 2 { onClick?() }
+        if taken { taken = false; onDrop?(e) }
+        else if downAt != nil, e.clickCount < 2, bounds.contains(convert(e.locationInWindow, from: nil)) { onClick?() }
         downAt = nil
     }
     override func rightMouseDown(with e: NSEvent) { onMenu?() }
@@ -651,12 +656,13 @@ final class NotchTeam {
     }
 
     /// Back behind the notch, or beside it, as wide as the ear is now.
-    func close(ear width: CGFloat, animated: Bool) {
+    /// `held`: he is being taken out of it. The window under your hand goes on taking the mouse until you let go.
+    func close(ear width: CGFloat, animated: Bool, held: Bool = false) {
         guard isOpen, let s = spot else { return }
         isOpen = false
         ear = width
         closedAt = CACurrentMediaTime() + (animated ? 0.24 : 0)
-        window.ignoresMouseEvents = true
+        window.ignoresMouseEvents = !held
         cells.values.forEach { $0.play(false) }
         go(from: shape.presentation()?.path, path(beside: s, ear), animated ? .soft : .none)
         guard animated, let l = board.layer else { board.alphaValue = 0; return }
@@ -669,7 +675,9 @@ final class NotchTeam {
     /// Away once it has closed, and not while he is in your hand: your hand took him in this window, which must be there
     /// until you let go.
     func tidy(held: Bool) {
-        guard !isOpen, window.isVisible, !held, CACurrentMediaTime() >= closedAt else { return }
+        guard !isOpen, window.isVisible, !held else { return }
+        if !window.ignoresMouseEvents { window.ignoresMouseEvents = true }
+        guard CACurrentMediaTime() >= closedAt else { return }
         window.orderOut(nil)
         cells.values.forEach { $0.removeFromSuperview() }
         cells = [:]

@@ -298,6 +298,8 @@ final class Bot: NSObject {
     private var hoverStart: Double?
     private var mouseIsDown = false
     private var isDragging = false
+    private var takenFrom = NSRect.null         // the opened notch, as it was when your hand took him out of it
+    private var handGone: Double?       // your hand holds him no more, and no event has said so yet: since when
     private var dragOffset = CGPoint.zero
     private var dragStart = CGPoint.zero
 
@@ -1864,7 +1866,7 @@ final class Bot: NSObject {
     }
     private var teamTick = 0.0
 
-    private func closeTeam(animated: Bool = true) {
+    private func closeTeam(animated: Bool = true, held: Bool = false) {
         knocking = nil
         guard opened != nil else { return }
         opened = nil
@@ -1874,7 +1876,7 @@ final class Bot: NSObject {
         bubbleHovered = false
         // The one who had taken his place went in with the others: he comes back himself.
         if stand.guest != nil { comeOutOfNotch(Stand(side: stand.side), CACurrentMediaTime()) }
-        team.close(ear: earRect.width, animated: animated && !reduceMotion)
+        team.close(ear: earRect.width, animated: animated && !reduceMotion, held: held)
         teamWalks = false
         lastMoving = CACurrentMediaTime()
         lastSig = nil
@@ -1889,10 +1891,12 @@ final class Bot: NSObject {
     /// Taken by hand out of the opened notch, as from beside it: himself only.
     private func takeOut(_ id: String, _ e: NSEvent) -> Bool {
         guard inNotch, cast.order.isEmpty || cast.roles[id] == wantedHero else { return false }
-        closeTeam()
+        let black = team.frame
+        closeTeam(held: true)
         mouseDown(e)
+        takenFrom = black
         dragOffset = CGPoint(x: 0, y: -build.head * 0.5 * unit)
-        dragStart = CGPoint(x: dragStart.x - 5, y: dragStart.y)         // (it has begun already)
+        dragStart = CGPoint(x: dragStart.x - TeamCell.grip - 1, y: dragStart.y)         // (it has begun already)
         mouseDragged(e)
         return true
     }
@@ -2899,6 +2903,7 @@ final class Bot: NSObject {
         updateStand(now)
         updateLimits(now)
         let pressing = NSEvent.pressedMouseButtons & 1 != 0
+        feelHand(now, pressing)
         if !unseen, now - viewAt > 0.3, claudeMode == .waiting || (inNotch && stack.telling) { lookInView(now) }
         updateTeam(now, m, pressed: pressing, fast: moved > 500 * max(0.008, tickGap))
         let over = opened == nil && !hiding && !filmAway && !bubbleHovered && beam == nil && leapIn == nil && spriteRect.insetBy(dx: -2, dy: -2).contains(m)
@@ -4426,6 +4431,7 @@ final class Bot: NSObject {
         isDragging = false
         let m = NSEvent.mouseLocation
         dragStart = m
+        takenFrom = .null
         dragOffset = CGPoint(x: pos.x - m.x, y: pos.y - m.y)
         shake = 0
         shakeDir = .zero
@@ -4436,9 +4442,11 @@ final class Bot: NSObject {
 
     func mouseDragged(_ e: NSEvent) {
         let m = NSEvent.mouseLocation
-        if !isDragging, hypot(m.x - dragStart.x, m.y - dragStart.y) > 4 {
+        // (In the notch, a press that slides a little is still a click: see `TeamCell.grip`.)
+        if !isDragging, hypot(m.x - dragStart.x, m.y - dragStart.y) > (inNotch ? TeamCell.grip : 4) {
             isDragging = true
             chase = nil
+            leapIn = nil                // caught on his way into the notch: he stays in your hand
             slide = nil
             growing = nil
             if inNotch {                // held where you took him, whatever his size
@@ -4483,44 +4491,67 @@ final class Bot: NSObject {
         }
     }
 
+    /// Each tick, held: is there still a hand? macOS may never say that you let go (another app came forward meanwhile, the
+    /// window you had pressed is closing): he would hang there, in the air, until you took him again. A moment later, for
+    /// the event itself to come if it is only late.
+    private func feelHand(_ now: Double, _ pressed: Bool) {
+        guard mouseIsDown || isDragging, !pressed else { handGone = nil; return }
+        let since = handGone ?? now
+        handGone = since
+        guard now - since > (isDragging ? 0.15 : 1) else { return }
+        handGone = nil
+        mouseIsDown = false
+        if isDragging { letGo(at: lastDrag.p) }         // where he hangs: your pointer may be far away by now
+    }
+
+    /// Out of your hand, at `m`: into the notch if it is near, or if he has not left the black it had opened; otherwise to a
+    /// corner.
+    private func letGo(at m: CGPoint) {
+        let now = CACurrentMediaTime(), scr = screen(for: m)
+        isDragging = false
+        defer { updateLevel() }
+        if let n = notch, n.distance(m) < NotchSpot.near || takenFrom.contains(m) {
+            dizzyFromDrag = false
+            // The speed your hand still had: none once it has held still a moment. (At the speed it had before it
+            // stopped, he stood still in your hand, then shot off.)
+            let still = CGFloat(now - lastDrag.at) / 0.06
+            guard !hopIn(now, speed: still < 1 ? CGPoint(x: dragVel.x * (1 - still), y: dragVel.y * (1 - still)) : .zero) else { return }
+            // In it already: nothing to hop over, and never left as he was in your hand.
+            start(.idle, now, 1.8)
+            if inNotch { settleInNotch() }
+            return
+        }
+        chooseCorner()
+        if shrink < 1 { growing = (shrink, now) }
+        ear.close(animated: !reduceMotion)
+        if wander {
+            pos = clamp(pos, scr.visible)
+            setHome(pos)
+        } else {
+            // Locked to a corner: the one he was dropped nearest, or thrown towards (a flick), on the
+            // screen under the pointer. He flies there, fast then settling, as if pulled by a magnet.
+            let v = now - lastDrag.at < 0.08 ? dragVel : .zero
+            leapIntoCorner(near: CGPoint(x: pos.x + v.x * 0.2, y: pos.y + v.y * 0.2), on: scr, now)
+        }
+        lastExcite = now
+        if dizzyFromDrag {
+            dizzyFromDrag = false
+            feel(.dizzy, .idle, now, 2.8)      // the world keeps turning a little
+            say(voice.dizzy.randomElement()!, 2.5)
+        } else {
+            start(.idle, now, 1.8)
+            hop(0.6)
+            say(voice.dropped.randomElement()!, 2.2)
+        }
+    }
+
     func mouseUp(_ e: NSEvent) {
+        guard mouseIsDown else { return }       // (let go already: see `feelHand`)
         mouseIsDown = false
         let now = CACurrentMediaTime()
         if wander { chase = nil }           // roaming, he has no corner to leap into: petted where he is
         if isDragging {
-            isDragging = false
-            defer { updateLevel() }
-            let m = NSEvent.mouseLocation, scr = screen(for: m)
-            if let n = notch, n.distance(m) < NotchSpot.near {
-                dizzyFromDrag = false
-                // The speed your hand still had: none once it has held still a moment. (At the speed it had before it
-                // stopped, he stood still in your hand, then shot off.)
-                let still = CGFloat(now - lastDrag.at) / 0.06
-                hopIn(now, speed: still < 1 ? CGPoint(x: dragVel.x * (1 - still), y: dragVel.y * (1 - still)) : .zero)
-                return
-            }
-            chooseCorner()
-            if shrink < 1 { growing = (shrink, now) }
-            ear.close(animated: !reduceMotion)
-            if wander {
-                pos = clamp(pos, scr.visible)
-                setHome(pos)
-            } else {
-                // Locked to a corner: the one he was dropped nearest, or thrown towards (a flick), on the
-                // screen under the pointer. He flies there, fast then settling, as if pulled by a magnet.
-                let v = now - lastDrag.at < 0.08 ? dragVel : .zero
-                leapIntoCorner(near: CGPoint(x: pos.x + v.x * 0.2, y: pos.y + v.y * 0.2), on: scr, now)
-            }
-            lastExcite = now
-            if dizzyFromDrag {
-                dizzyFromDrag = false
-                feel(.dizzy, .idle, now, 2.8)      // the world keeps turning a little
-                say(voice.dizzy.randomElement()!, 2.5)
-            } else {
-                start(.idle, now, 1.8)
-                hop(0.6)
-                say(voice.dropped.randomElement()!, 2.2)
-            }
+            letGo(at: NSEvent.mouseLocation)
         } else if chase != nil, !wander {
             sendOff(now)
             say(voice.dropped.randomElement()!, 2.2)

@@ -235,7 +235,7 @@ func run(_ c: [String]) -> Any {
         return "ok"
     case "souris":              // la même chose avec la vraie souris du Mac (seulement chez GitHub, ou si on le demande) : ce que chaque fenêtre reçoit
         guard CGPreflightPostEventAccess() else { return "ne peut pas" }
-        let top = NSScreen.screens[0].frame.maxY, by = CGPoint(x: Double(c[2])!, y: Double(c[3])!), double = c.count > 4 && c[4] == "double"
+        let top = NSScreen.screens[0].frame.maxY, by = CGPoint(x: Double(c[2])!, y: Double(c[3])!), double = c.count > 4 && c[4] == "double", deaf = c.count > 4 && c[4] == "sourde"
         var seen: [String] = []
         func pump(_ t: Double, until ok: () -> Bool = { false }) -> Bool {
             let end = Date().addingTimeInterval(t)
@@ -266,7 +266,7 @@ func run(_ c: [String]) -> Any {
         for n in double ? [1, 2] : [1] {
             post(.leftMouseDown, from, n); _ = pump(0.05)
             if n == 1, double { post(.leftMouseUp, from, n); _ = pump(0.12); continue }
-            for i in 1...12 { post(.leftMouseDragged, CGPoint(x: from.x + by.x * Double(i) / 12, y: from.y + by.y * Double(i) / 12), n); _ = pump(1 / 60.0) }
+            for i in 1...12 { if deaf, i > 8 { bot.tTeamWindow.ignoresMouseEvents = true }; post(.leftMouseDragged, CGPoint(x: from.x + by.x * Double(i) / 12, y: from.y + by.y * Double(i) / 12), n); _ = pump(1 / 60.0) }
             _ = pump(0.15)
             post(.leftMouseUp, CGPoint(x: from.x + by.x, y: from.y + by.y), n)
         }

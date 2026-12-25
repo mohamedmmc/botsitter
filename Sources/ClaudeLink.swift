@@ -23,11 +23,9 @@ struct ClaudeEvent {
     /// StopFailure: why the turn ended (rate_limit, server_error, billing_error…), and the API's own words.
     let error: String?
     let errorDetails: String?
-    /// Stop: tasks still running in the background (shells, subagents…).
-    let backgroundTasks: Int
-    /// Stop: the subagents among them, by id (a subagent's task has its id); nil when Claude Code doesn't list
-    /// its background tasks (an older one).
-    let backgroundAgents: Set<String>?
+    /// Stop, SubagentStop: the session's tasks still running in the background (shells, subagents…); nil when Claude
+    /// Code doesn't list them (an older one).
+    let backgroundTasks: [BackgroundTask]?
     /// SessionStart, UserPromptSubmit: the session's name, when it has one.
     let sessionTitle: String?
     /// Stop: Claude had already been sent back to work once by a Stop hook of yours.
@@ -65,10 +63,7 @@ struct ClaudeEvent {
         lastMessage = j["last_assistant_message"] as? String
         error = j["error"] as? String
         errorDetails = j["error_details"] as? String
-        backgroundTasks = (j["background_tasks"] as? [Any])?.count ?? 0
-        backgroundAgents = (j["background_tasks"] as? [[String: Any]]).map { tasks in
-            Set(tasks.compactMap { t in ["subagent", "local_agent"].contains(t["type"] as? String ?? "") ? t["id"] as? String : nil })
-        }
+        backgroundTasks = (j["background_tasks"] as? [[String: Any]])?.compactMap(BackgroundTask.init)
         sessionTitle = (j["session_title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         stopHookActive = j["stop_hook_active"] as? Bool ?? false
         mcpServer = j["mcp_server_name"] as? String
@@ -286,7 +281,17 @@ final class ClaudeSession {
         recentCalls.append(id)
         if recentCalls.count > 64 { recentCalls.removeFirst(recentCalls.count - 64) }
     }
-    var background = 0           // tasks left running in the background when it finished
+    fileprivate(set) var tasks: [BackgroundTask] = []   // what its last turn left running in the background
+    /// Those it already had keep the time they were first seen.
+    func left(_ running: [BackgroundTask]) {
+        tasks = running.map { t in
+            var t = t
+            if let known = tasks.first(where: { $0.id == t.id }) { t.since = known.since }
+            return t
+        }
+    }
+    /// Its turn is over, yet it works on: what it left in the background will wake Claude up.
+    var onTasks: Bool { state == .working && endedAt != nil }
     var agents: [String: Date] = [:]   // subagents at work, by id
     var agentsEnded: [String: Date] = [:]   // subagents that stopped (for 30 min): a SubagentStart heard late is old news
     var compactingSince: Date?   // compacting its context (PreCompact → PostCompact)
@@ -727,7 +732,8 @@ final class ClaudeLink {
                     ["id": s.id, "title": s.title ?? "", "project": s.project, "state": "\(s.state)", "activity": s.activity,
                      "app": s.appBundleID ?? "", "tty": s.tty ?? "", "pid": s.pid.map(Int.init) ?? 0,
                      "question": s.question ?? "", "summary": s.summary ?? "",
-                     "erreur": s.failure ?? "", "sous_agents": s.agents.count, "taches_en_fond": s.background,
+                     "erreur": s.failure ?? "", "sous_agents": s.agents.count, "taches_en_fond": s.onTasks || s.state == .done ? s.tasks.count : 0,
+                     "en_fond": s.onTasks,
                      "compacte": s.compactingSince != nil, "vue": s.seenFrom != nil, "demandes": s.asks.count,
                      "questions": (models[s.id]?.questions ?? []).map { ["texte": $0.text, "choix": $0.options, "plusieurs": $0.several] as [String: Any] },
                      // What its card shows on hover: the card itself, each option's button.
@@ -801,7 +807,7 @@ final class ClaudeLink {
     private var saveKey: String {
         sessions.values.sorted { $0.id < $1.id }.map { s in
             ["\(s.id)", "\(s.state)", s.title ?? "", s.tty ?? "", "\(s.pid ?? 0)", "\(s.asks.count)", "\(s.awaited.count)", "\(s.inputWait.map { "\($0)" } ?? "")",
-             "\(s.failure != nil)", "\(s.seenFrom != nil)", "\(s.compactingSince != nil)"].joined(separator: "|")
+             "\(s.failure != nil)", "\(s.seenFrom != nil)", "\(s.compactingSince != nil)", "\(s.onTasks)"].joined(separator: "|")
         }.joined(separator: "\n")
     }
 
@@ -899,7 +905,7 @@ final class ClaudeLink {
     /// order), or from a subagent left running in the background: it doesn't put the session back to work. A call
     /// never heard of, a moment later, isn't one: a Stop hook of yours sent Claude back to work.
     private func isLeftover(_ e: ClaudeEvent, _ s: ClaudeSession) -> Bool {
-        guard let ended = s.endedAt, s.state != .working else { return false }
+        guard let ended = s.endedAt else { return false }
         if e.agentID != nil { return true }
         let since = Date().timeIntervalSince(ended)
         if since > 1, e.name == "PreToolUse", let id = e.toolUseID, !s.recentCalls.contains(id) { return false }
@@ -928,12 +934,12 @@ final class ClaudeLink {
             nameSoon(s)
             passAll(s)
             if s.state != .working { s.workStart = now }
+            let wokenUp = s.onTasks       // one of its tasks ended: it was at work all along
             s.state = .working
             s.doing { txt.thinking }
             s.question = nil
             s.summary = nil
             s.failure = nil
-            s.background = 0
             s.inputWait = nil
             s.restoredWait = false
             s.awaited.removeAll()
@@ -943,7 +949,7 @@ final class ClaudeLink {
             s.form = nil
             guard !s.unattended else { break }
             bot.claudeTool = .edit
-            bot.claudeStarted(project: s.project)
+            if !wokenUp { bot.claudeStarted(project: s.project) }
             tip(.hover)
 
         case "PreToolUse":
@@ -1031,31 +1037,31 @@ final class ClaudeLink {
         case "Stop":
             let worked = s.state == .working || s.state == .waiting ? now.timeIntervalSince(s.workStart) : 0
             endTurn(s)
-            s.state = .done
-            s.background = e.backgroundTasks
+            s.left(e.backgroundTasks ?? [])
             // Subagents still at work after the turn: only those Claude Code lists in the background (none
             // without its list). A SubagentStop lost or heard before its own start no longer leaves
             // "1 subagent" on the bubble for hours.
             if e.agentID == nil {
-                let kept = e.backgroundAgents ?? []
+                let kept = Set(s.tasks.filter(\.isAgent).map(\.id))
                 for id in s.agents.keys where !kept.contains(id) {
                     s.agents[id] = nil
                     s.agentsEnded[id] = now
                 }
             }
-            ended(s, at: now)
+            // Work goes on in the background: still at work (`onTasks`), no ✓ until the Stop that leaves none.
+            if s.tasks.contains(where: { $0.isWork(at: now) }) {
+                if worked == 0 { s.workStart = now }
+                s.state = .working
+                bot.claudeTool = .run         // he sits back, as while a command runs
+            } else {
+                s.state = .done
+            }
             if let m = e.lastMessage?.trimmingCharacters(in: .whitespacesAndNewlines), !m.isEmpty {
                 s.summary = Self.summary(m)
             } else {
                 summaryFromTranscript(s)
             }
-            // Sent back to work for a moment by a Stop hook of yours: he has already been glad for this round.
-            if !e.stopHookActive || worked >= 30 {
-                let recent = sessions.values.filter { $0.state == .done && now.timeIntervalSince($0.doneAt ?? .distantPast) < 15 * 60 }
-                bot.claudeFinished(others: overall, worked: worked, background: s.background > 0,
-                                   allDone: !e.stopHookActive && overall == .idle && recent.count >= 2)
-            }
-            tip(.back)
+            if s.state == .done { finished(s, at: now, worked: worked, sentBack: e.stopHookActive) }
 
         case "StopFailure":
             // An API error ended the turn: no party, no alarm, the bubble says what happened.
@@ -1081,6 +1087,8 @@ final class ClaudeLink {
             if let id = e.agentID {
                 s.agents[id] = nil
                 s.agentsEnded[id] = now
+                // It may leave a command of its own running, which will wake it up.
+                s.left((e.backgroundTasks ?? s.tasks).filter { $0.id != id })
             }
 
         case "PreCompact":
@@ -1109,6 +1117,19 @@ final class ClaudeLink {
         if Date().timeIntervalSince(closed) < 60, e.name != "SessionStart", e.name != "UserPromptSubmit" { return true }
         closedAt[e.session] = nil
         return false
+    }
+
+    /// Its round is over, nothing of its own still at work: the ✓, and Bip is glad.
+    private func finished(_ s: ClaudeSession, at now: Date, worked: TimeInterval, sentBack: Bool = false) {
+        s.state = .done
+        ended(s, at: now)
+        // Sent back to work for a moment by a Stop hook of yours: he has already been glad for this round.
+        if !sentBack || worked >= 30 {
+            let recent = sessions.values.filter { $0.state == .done && now.timeIntervalSince($0.doneAt ?? .distantPast) < 15 * 60 }
+            bot.claudeFinished(others: overall, worked: worked, background: !s.tasks.isEmpty,
+                               allDone: !sentBack && overall == .idle && recent.count >= 2)
+        }
+        tip(.back)
     }
 
     /// It finished or stopped on an error just now: not seen yet, whoever sits at the Mac. It is once you touch
@@ -1204,7 +1225,7 @@ final class ClaudeLink {
         let type = e.notificationType
         // Shown just before an Esc but heard just after it (each hook runs on its own): the round is over.
         // (A subagent's question after the turn, `agent_needs_input`, is no leftover: only the time counts here.)
-        if type != "idle_prompt", type != "quota_auto_resume_fired", let ended = s.endedAt, s.state != .working,
+        if type != "idle_prompt", type != "quota_auto_resume_fired", let ended = s.endedAt,
            Date().timeIntervalSince(ended) < 5 { return }
         switch type {
         case "permission_prompt",
@@ -1285,7 +1306,7 @@ final class ClaudeLink {
     /// up on, an MCP form). Not a subagent's request, nor an agent's question or a usage limit: those can come
     /// after the turn's end.
     private func mayBeStopped(_ s: ClaudeSession) -> Bool {
-        guard s.compactingSince == nil else { return false }
+        guard s.compactingSince == nil, !s.onTasks else { return false }
         if s.state == .working { return true }
         return s.state == .waiting && s.asks.isEmpty && s.inputWait != .other && s.awaited.allSatisfy { $0.agentID == nil }
     }
@@ -1355,7 +1376,7 @@ final class ClaudeLink {
                                    questions: questions,
                                    detail: tool == nil ? nil : texts("détail") { Self.fullText(tool: tool, input: input, buttons: ask != nil) },
                                    detailIsCode: tool.map { $0 != "ExitPlanMode" && $0 != "AskUserQuestion" } ?? false,
-                                   agents: s.state == .working ? s.agents.count : 0,
+                                   agents: s.state == .working && !s.onTasks ? s.agents.count : 0,
                                    always: ask?.always.flatMap { o in texts("bouton") { SessionBubble.alwaysTitle(o) } })
             }
     }
@@ -1577,7 +1598,10 @@ final class ClaudeLink {
         if s.state == .idle, let f = s.failure { return f }
         switch s.state {
         case .waiting: return s.question ?? txt.waitingForAnswer
-        case .done: return s.background > 0 ? txt.finishedWithBackground(s.background) : s.summary ?? txt.finished
+        case .working where s.onTasks && !s.tasks.isEmpty:
+            let now = Date()
+            return txt.inBackground(max(1, s.tasks.filter { $0.isWork(at: now) }.count))
+        case .done: return s.tasks.isEmpty ? s.summary ?? txt.finished : txt.finishedWithBackground(s.tasks.count)
         default: return s.activity
         }
     }
@@ -2077,7 +2101,14 @@ final class ClaudeLink {
             let silent = now.timeIntervalSince(max(s.lastEvent, s.agentHeardAt ?? .distantPast))   // its subagents too
             // Working and silent for long: its window was closed. Waiting stays: a question left over lunch keeps
             // its card (forgotten after 3 h, below, like any session).
-            if s.state == .working && silent > 15 * 60 { s.state = .idle; dirty = true }
+            if s.state == .working && !s.onTasks && silent > 15 * 60 { s.state = .idle; dirty = true }
+            // On its background tasks: the end of one wakes Claude up, and the last Stop finishes it. Otherwise: no task
+            // left and no word for a minute, nothing but what isn't work (see `BackgroundTask`) for 10 min, or no word
+            // at all for 3 h.
+            if s.onTasks, silent > (s.tasks.isEmpty ? 60 : s.tasks.contains { $0.isWork(at: now) } ? 3 * 3600 : 10 * 60) {
+                finished(s, at: now, worked: s.lastEvent.timeIntervalSince(s.workStart))
+                dirty = true
+            }
             // Finished (or failed) while you were away: it stays until you touch the Mac after it, then 10 minutes.
             // Seen from the first sweep that notices you, but only at the next one: Bip's welcome back tells you
             // about it first.
@@ -2490,7 +2521,7 @@ final class ClaudeLink {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.4) { [weak self] in
             let summary = Self.lastAssistantText(transcript).map(Self.summary)
             DispatchQueue.main.async {
-                guard let self, let s = self.sessions[id], s.state == .done, s.summary == nil else { return }
+                guard let self, let s = self.sessions[id], s.state == .done || s.onTasks, s.summary == nil else { return }
                 s.summary = summary
                 self.changed()
             }

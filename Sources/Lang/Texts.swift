@@ -313,7 +313,8 @@ protocol Texts {
     var compacting: String { get }                       // PreCompact → PostCompact
     func failure(_ error: String?) -> String             // StopFailure, by its `error` type
     func resumesAt(day: String?, time: String) -> String // after a usage limit, when Claude Code says: " · resumes at 3:00 PM"
-    func finishedWithBackground(_ tasks: Int) -> String  // Stop with background tasks
+    func inBackground(_ tasks: Int) -> String            // Stop with work left in the background: still at work
+    func finishedWithBackground(_ tasks: Int) -> String  // Stop with only a server or a watch left running
     func subagents(_ n: Int) -> String                   // on the hovered bubble
     func lineDelta(added: Int, removed: Int) -> String   // an edit's card: "+12 −3 lines"
     func rewritten(_ lines: Int) -> String               // Write over an existing file: "rewritten, 40 lines"

@@ -4,6 +4,7 @@
 //// App.swift
 extension AppDelegate {
     var tBot: Bot { bot }
+    var tLink: ClaudeLink { link }
     func tMenu() -> NSMenu { let m = NSMenu(); populate(m); return m }
 }
 
@@ -80,6 +81,24 @@ extension Bot {
                 "coin": inNotch ? "" : cornerName, "haut": Double(screen(for: pos).frame.maxY), "cache": tHiding, "pastille": tMark != nil, "son": alertSound, "emotion": feeling != nil,
                 "confettis": face3D(CACurrentMediaTime()).confetti, "souris_prise": !window.ignoresMouseEvents,
                 "bornes": [v.minX, v.minY, v.maxX, v.maxY].map(Double.init)]
+    }
+}
+
+//// ClaudeLink.swift
+extension ClaudeLink {
+    /// Ce que Bip sait de cette session.
+    func tSession(_ id: String) -> [String: Any] {
+        guard let s = sessions[id] else { return [:] }
+        return ["etat": "\(s.state)", "ligne": Self.line(s), "resume": s.summary ?? "", "depuis": Date().timeIntervalSince(s.workStart)]
+    }
+    /// Ce temps a passé pour ses sessions, puis son regard de toutes les 30 s.
+    func tPass(_ t: TimeInterval) {
+        for s in sessions.values {
+            s.workStart -= t; s.lastEvent -= t
+            s.agentHeardAt? -= t; s.endedAt? -= t; s.doneAt? -= t; s.seenFrom? -= t; s.noticedAt? -= t
+            for i in s.tasks.indices { s.tasks[i].since -= t }
+        }
+        sweep()
     }
 }
 

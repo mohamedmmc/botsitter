@@ -297,6 +297,7 @@ struct English: Texts {
         }
     }
     func resumesAt(day: String?, time: String) -> String { day.map { " · resumes \($0) at \(time)" } ?? " · resumes at \(time)" }
+    func inBackground(_ tasks: Int) -> String { "\(tasks) task\(tasks > 1 ? "s" : "") in the background" }
     func finishedWithBackground(_ tasks: Int) -> String { "Done · \(tasks) task\(tasks > 1 ? "s" : "") in the background" }
     func subagents(_ n: Int) -> String { "\(n) subagent\(n > 1 ? "s" : "")" }
     func lineDelta(added: Int, removed: Int) -> String {

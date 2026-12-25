@@ -20,7 +20,7 @@ enum SessionStore {
             "id": s.id, "project": s.project, "cwd": s.cwd, "state": name(s.state), "activity": s.activity,
             "workStart": s.workStart.timeIntervalSince1970, "lastEvent": s.lastEvent.timeIntervalSince1970,
             "titleRead": NSNumber(value: s.titleRead), "titleScanned": s.titleScanned, "titleFromAgent": s.titleFromAgent,
-            "background": s.background,
+            "tasks": s.tasks.map { ["id": $0.id, "type": $0.type, "server": $0.isServer, "since": $0.since.timeIntervalSince1970] as [String: Any] },
             "agents": s.agents.mapValues { $0.timeIntervalSince1970 },
             "awaited": s.awaited.map { c -> [String: Any] in
                 var a: [String: Any] = ["tool": c.tool, "input": c.input]
@@ -88,7 +88,10 @@ enum SessionStore {
         default: break
         }
         s.failure = r["failure"] as? String
-        s.background = r["background"] as? Int ?? 0
+        s.left((r["tasks"] as? [[String: Any]] ?? []).compactMap { t in
+            guard let id = t["id"] as? String, let since = date(t["since"]) else { return nil }
+            return BackgroundTask(id: id, type: t["type"] as? String ?? "", isServer: t["server"] as? Bool ?? false, since: since)
+        })
         s.agents = (r["agents"] as? [String: Any] ?? [:]).compactMapValues { date($0) }
         s.compactingSince = date(r["compactingSince"])
         s.endedAt = date(r["endedAt"])

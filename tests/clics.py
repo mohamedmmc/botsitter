@@ -132,6 +132,13 @@ if check('la carte arrive', bool(r := card(c))):
     bip('type', c.sid, 'Plutôt « DuckDB »'); bip('type', c.sid, 'touche', 'retour'); check('la troisième', ready('‹ 3 sur 3')); check('rien n’est parti avant la fin', not results.get('suite')); click('option1', c); c.done(1)
     R = results.get('suite', []); got = json.dumps(R, ensure_ascii=False); check('Claude reçoit les trois réponses', all(x in got for x in ('Lint, Format', 'Plutôt « DuckDB »', 'OVH')) and 'Tests' not in got and not R[0].get('is_error'), got[:400])
 c.stop()
+story('des commandes laissées en fond : au travail jusqu’à la dernière'); later = lambda n: dict(tool='Bash', input=dict(command=f'npm run attendre; sleep {n}', description='essai', run_in_background=True))
+os.makedirs(HOME + '/travail/fond/.claude', exist_ok=True); json.dump(dict(permissions=dict(allow=['Bash(*)'])), open(HOME + '/travail/fond/.claude/settings.local.json', 'w'))
+c = Claude('fond', [later(5), later(10)]); S = lambda: bip('session', c.sid); seen = []
+check('les deux tournent', bool(until(lambda: S().get('ligne') == '2 tâches en fond', 25)), S()); end = time.time() + 25
+while time.time() < end and S().get('etat') != 'done': x = (S()['etat'], S()['ligne']); seen += [x] if x not in seen[-1:] else []; time.sleep(.05)
+check('la première finit : toujours au travail', all(e == 'working' for e, _ in seen) and any(l == '1 tâche en fond' for _, l in seen), seen); check('la dernière : finie', S()['etat'] == 'done' and S()['ligne'] == 'Fini.', S())
+c.stop()
 story('« +N » et clic droit'); bip.far()
 for i in range(6): hook(i, 'UserPromptSubmit', prompt='a')
 until(lambda: bip('rows')['plus'], 5)

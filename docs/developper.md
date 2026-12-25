@@ -82,6 +82,7 @@ Un Bip d'essai à part, fait du vrai code : son port, ses réglages en mémoire,
 - `reglages` : le menu, qui doit rester étroit, et chaque choix de la fenêtre de réglages (ouverte hors de l'écran).
 - `sessions` : menu, trajets, cartes autorisées et refusées, écran verrouillé, balade.
 - `finies` : la croix d'une session finie ou arrêtée sur une erreur (au-dessus de sa tête, en colonne quand il est caché, dans l'encoche) : elle part sans ouvrir Claude, et la croix ne s'ouvre jamais sous la souris.
+- `fond` : des tâches laissées en fond, avec ce que le vrai Claude Code envoie : au travail jusqu'à la dernière, un serveur ou un guetteur qui ne comptent pas, un sous-agent, un redémarrage de Bip.
 - `questions` : les questions de Claude sur la carte (un choix, plusieurs, tes propres mots, plusieurs questions), et la carte rangée tant que tu as cette discussion sous les yeux. Avec `CLAVIER=1`, et toujours chez GitHub, elle vérifie aussi que le champ prend vraiment le clavier puis le rend : celui de ce Mac est pris une seconde.
 - `viens` : « Viens ici », la poursuite, le clic qui l'envoie dans un coin, le retour sans clic.
 - `encoche` : y aller et en revenir (menu, réglages, à la main, d'un clic), au lancement suivant, de quel côté selon la place dans la barre des menus, la cache-cache derrière la caméra (et quand il n'y joue pas). L'encoche est fausse, la même sur tous les Mac ; l'île des MacBook Pro de fin 2026 aussi.

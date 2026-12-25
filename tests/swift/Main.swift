@@ -190,6 +190,9 @@ func run(_ c: [String]) -> Any {
         s.selectedSegment = Int(c[1])!
         _ = s.sendAction(s.action, to: s.target)
         return "ok"
+    case "session": return delegate.tLink.tSession(c[1])
+    case "passe": delegate.tLink.tPass(Double(c[1])!); return "ok"      // c[1] secondes ont passé pour les sessions
+    case "serveur": return BackgroundTask.isServer(c[1])
     case "limits": ClaudeUsage.shared.pretend(c[1]); return ClaudeUsage.shared.limits.count      // celles-ci, sans demander à personne
     case "team": return bot.tTeam
     case "noir": return bot.tBlack

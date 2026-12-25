@@ -294,6 +294,7 @@ struct French: Texts {
         }
     }
     func resumesAt(day: String?, time: String) -> String { day.map { " · reprise le \($0) à \(time)" } ?? " · reprise à \(time)" }
+    func inBackground(_ tasks: Int) -> String { "\(tasks) tâche\(tasks > 1 ? "s" : "") en fond" }
     func finishedWithBackground(_ tasks: Int) -> String { "Terminé · \(tasks) tâche\(tasks > 1 ? "s" : "") en fond" }
     func subagents(_ n: Int) -> String { "\(n) sous-agent\(n > 1 ? "s" : "")" }
     func lineDelta(added: Int, removed: Int) -> String {

@@ -33,9 +33,9 @@ func spin(_ t: Double, until ok: () -> Bool = { false }) -> Bool {
     return ok()
 }
 
-func event(_ t: NSEvent.EventType, _ p: NSPoint, _ w: NSWindow) -> NSEvent {
+func event(_ t: NSEvent.EventType, _ p: NSPoint, _ w: NSWindow, clicks: Int = 1) -> NSEvent {
     NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                       windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                       windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
 }
 
 /// Un clic dans la fenêtre de Bip, comme AppKit le donnerait : la souris posée dessus, la fenêtre doit la prendre,
@@ -172,7 +172,7 @@ func run(_ c: [String]) -> Any {
         tPressed = 0; tClicked = CACurrentMediaTime()
         return r
     case "drop": tPressed = 0; tClicked = CACurrentMediaTime(); w.sendEvent(event(.leftMouseUp, w.convertPoint(fromScreen: tMouse), w)); return "ok"
-    case "notch": return bot.notchState.merging(["taille": bot.tShrink, "oreille": bot.tEar, "bulles": !stack.isHidden, "niveau": w.level.rawValue, "alpha": bot.tBody]) { $1 }
+    case "notch": return bot.notchState.merging(["tenu": bot.tHeld, "taille": bot.tShrink, "oreille": bot.tEar, "bulles": !stack.isHidden, "niveau": w.level.rawValue, "alpha": bot.tBody]) { $1 }
     case "plustard": bot.tLater(Double(c[1])!); return "ok"                       // c[1] secondes ont passé : des limites sont reparties à zéro
     case "dixminutes": _ = spin(5) { !ClaudeUsage.shared.tBusy }; bot.tLookLimits(); return "ok"      // dix minutes ont passé depuis qu'il a regardé les limites (la réponse d'avant est donc là)
     case "tape": tTyped = CACurrentMediaTime() + Double(c[1])!; return "ok"      // tu tapes au clavier, encore c[1] secondes
@@ -218,6 +218,65 @@ func run(_ c: [String]) -> Any {
         let was = bot.inNotch
         _ = spin(0.15); send(.leftMouseUp); tPressed = 0; tClicked = CACurrentMediaTime()
         return was ? "resté" : held
+    case "geste":               // un appui sur l'un d'eux, glissé de c[2], c[3] points ; c[4] : « perdu » (relâché, mais macOS ne le dit pas), « double » (le second clic)
+        guard let v = bot.tCell(c[1]), let vw = v.window else { return "absent" }
+        let from = vw.convertPoint(toScreen: v.convert(NSPoint(x: v.bounds.midX, y: 60), to: nil)), by = CGPoint(x: Double(c[2])!, y: Double(c[3])!)
+        let how = c.count > 4 ? c[4] : ""
+        tMouse = from
+        guard spin(2, until: { !vw.ignoresMouseEvents }) else { return "ne prend pas la souris" }
+        func send(_ t: NSEvent.EventType, _ clicks: Int) { vw.sendEvent(event(t, vw.convertPoint(fromScreen: tMouse), vw, clicks: clicks)) }
+        for n in how == "double" ? [1, 2] : [1] {
+            tPressed = 1; tClicked = CACurrentMediaTime(); send(.leftMouseDown, n)
+            if n == 1, how == "double" { send(.leftMouseUp, n); tPressed = 0; _ = spin(0.12); continue }
+            for i in 1...6 {
+                tMouse = CGPoint(x: from.x + by.x * Double(i) / 6, y: from.y + by.y * Double(i) / 6)
+                send(.leftMouseDragged, n); _ = spin(1 / 60.0)
+            }
+            if how != "perdu" { send(.leftMouseUp, n) }
+            tPressed = 0; tClicked = CACurrentMediaTime()
+        }
+        return "ok"
+    case "souris":              // la même chose avec la vraie souris du Mac (seulement chez GitHub, ou si on le demande) : ce que chaque fenêtre reçoit
+        guard CGPreflightPostEventAccess() else { return "ne peut pas" }
+        let top = NSScreen.screens[0].frame.maxY, by = CGPoint(x: Double(c[2])!, y: Double(c[3])!), double = c.count > 4 && c[4] == "double", deaf = c.count > 4 && c[4] == "sourde"
+        var seen: [String] = []
+        func pump(_ t: Double, until ok: () -> Bool = { false }) -> Bool {
+            let end = Date().addingTimeInterval(t)
+            while Date() < end {
+                if ok() { return true }
+                guard let e = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.01), inMode: .default, dequeue: true) else { continue }
+                if [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(e.type) {
+                    let who = e.window === bot.tTeamWindow ? "equipe" : e.window === w ? "lui" : "ailleurs"
+                    seen.append("\(e.type == .leftMouseDown ? "appui" : e.type == .leftMouseUp ? "relâché" : "glisse") \(who)")
+                }
+                app.sendEvent(e)
+            }
+            return ok()
+        }
+        func post(_ t: CGEventType, _ p: CGPoint, _ clicks: Int = 0) {
+            let e = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: CGPoint(x: p.x, y: top - p.y), mouseButton: .left)
+            if clicks > 0 { e?.setIntegerValueField(.mouseEventClickState, value: Int64(clicks)) }
+            e?.post(tap: .cghidEventTap)
+        }
+        tReal = true
+        defer { tReal = false }
+        post(.mouseMoved, onHim)
+        guard pump(4, until: { bot.tCell(c[1]) != nil && !bot.tTeamWindow.ignoresMouseEvents }), let v = bot.tCell(c[1]) else { return "fermée" }
+        _ = pump(0.6)
+        let from = v.window!.convertPoint(toScreen: v.convert(NSPoint(x: v.bounds.midX, y: 60), to: nil))
+        post(.mouseMoved, from)
+        _ = pump(0.4)
+        for n in double ? [1, 2] : [1] {
+            post(.leftMouseDown, from, n); _ = pump(0.05)
+            if n == 1, double { post(.leftMouseUp, from, n); _ = pump(0.12); continue }
+            for i in 1...12 { if deaf, i > 8 { bot.tTeamWindow.ignoresMouseEvents = true }; post(.leftMouseDragged, CGPoint(x: from.x + by.x * Double(i) / 12, y: from.y + by.y * Double(i) / 12), n); _ = pump(1 / 60.0) }
+            _ = pump(0.15)
+            post(.leftMouseUp, CGPoint(x: from.x + by.x, y: from.y + by.y), n)
+        }
+        _ = pump(0.8)
+        let r = ["recus": seen, "act": "\(bot.act)", "dedans": bot.inNotch, "tenu": bot.tHeld, "bouton": NSEvent.pressedMouseButtons, "x": Double(bot.tPos.x), "y": Double(bot.tPos.y)] as [String: Any]
+        post(.mouseMoved, CGPoint(x: NSScreen.screens[0].frame.midX, y: 200)); _ = pump(0.2)
+        return r
     case "voyage":              // pendant c[1] secondes : [t, en téléportation, dans l'encoche, oreille, lui visible, son image visible]
         var r: [[Double]] = []
         let t0 = CACurrentMediaTime()

@@ -31,7 +31,17 @@ for what in ('economiseur', 'veille'):
     lock(1, what); a = info(); time.sleep(.6); b = info(); check(f'{what} : parti, plus une image', not b['a_l_ecran'] and not b['visible'] and a['images'] == b['images'], (a['images'], b['images']))
     lock(0, what); check('de retour', bool(until(lambda: info()['a_l_ecran'], 2)) and says('1 session terminée', 1), info()['dit'])
 
-story('en haut à gauche'); lock(0); check('ce qu’il a coûté est noté', info()['duree_s'] > 3 and info()['images'] > 30, info()); bip('spot', 0); until(lambda: bip('bot')['coin'] == 'en haut à gauche' and bip('bot')['act'] != 'walk', 6); lock(); until(lambda: info()['visible'], 3)
+story('verrouillé par l’économiseur'); lock(0); check('ce qu’il a coûté est noté', info()['duree_s'] > 3 and info()['images'] > 30, info()); until(lambda: not info()['en_3d'], 2); hook(4, 'UserPromptSubmit', prompt=SECRET); time.sleep(.3)
+lock(1, 'economiseur'); lock(); time.sleep(.8); check('l’économiseur a l’écran : il n’y est pas', not info()['a_l_ecran'] and not info().get('visible'), info())
+hook(4, 'Stop', last_assistant_message='Fini.'); time.sleep(.5); lock(1, 'heure'); q = until(lambda: info()['a_l_ecran'] and info()['visible'], 1)
+check('l’heure et le mot de passe arrivent, l’économiseur tourne encore : il est là', bool(q) and info()['economiseur'], info()); check('et dit ce qui a fini pendant', says('1 session terminée', 1), info()['dit'])
+lock(0, 'heure'); time.sleep(.5); check('il ne clignote pas pendant le déverrouillage', info()['a_l_ecran']); check('l’heure s’en va, l’économiseur reprend l’écran : parti', bool(until(lambda: not info()['a_l_ecran'] and not info()['visible'], 2)), info())
+lock(1, 'heure'); check('elle revient : lui aussi', bool(until(lambda: info()['a_l_ecran'], 1))); lock(1, 'veille'); check('écrans en veille : parti', not info()['a_l_ecran']); lock(0, 'veille'); check('rallumés : de retour', bool(until(lambda: info()['a_l_ecran'], 1)))
+lock(0, 'heure'); lock(0, 'economiseur'); lock(0); check('déverrouillé : plus rien', bool(until(lambda: not info()['visible'] and not info()['en_3d'], 2)), info())
+time.sleep(1.1); lock(1, 'economiseur'); lock(); time.sleep(.3); lock(0, 'economiseur'); time.sleep(.2); seen = info()['a_l_ecran']; lock(0); time.sleep(.5); check('Touch ID pendant l’économiseur : il ne se montre pas pour rien', not seen and not info()['a_l_ecran'], (seen, info()))
+lock(1, 'economiseur'); lock(); time.sleep(.2); lock(0, 'economiseur'); check('l’économiseur s’arrête, l’écran reste verrouillé : il arrive', bool(until(lambda: info()['a_l_ecran'], 2))); lock(1, 'heure'); lock(0, 'heure'); time.sleep(1.3); check('sans économiseur, l’heure s’en va : il reste', info()['a_l_ecran'])
+
+story('en haut à gauche'); lock(0); bip('spot', 0); until(lambda: bip('bot')['coin'] == 'en haut à gauche' and bip('bot')['act'] != 'walk', 6); lock(); until(lambda: info()['visible'], 3)
 f = info()['cadre']; check('dans ce coin, sous la batterie et le Wi-Fi', f[0] == X0 and 20 < bip('bot')['haut'] - f[3] < 60, f)
 
 story('déverrouillé'); lock(0); check('parti, sa 3D rendue', bool(until(lambda: not info()['visible'] and not info()['en_3d'], 2)), info())
@@ -50,6 +60,8 @@ check('la main levée, sans bond ni confettis', info()['humeur'].startswith('ask
 lock(1, 'veille'); check('écrans en veille : plus rien à l’écran', bool(until(lambda: info()['fenetres'] == 0, 2)), info()['fenetres']); p.kill(); hook(1, 'SessionEnd'); hook(2, 'Stop', last_assistant_message='Fini.'); time.sleep(.5); check('une nouvelle pendant la veille n’y change rien', info()['fenetres'] == 0)
 lock(0, 'veille'); check('l’écran revient : la languette dit ce qui s’est passé', bool(until(lambda: info()['languette'] == '1 session terminée', 3)) and info()['points'] == ['done'], (info()['languette'], info()['points']))
 lock(0); check('déverrouillé : plus rien', bool(until(lambda: info()['fenetres'] == 0 and not info()['en_3d'], 2)), info()['fenetres']); check('sur le bureau, il est toujours dans l’encoche', bip('notch')['dedans'] and bip('notch')['oreille'])
+hook(5, 'UserPromptSubmit', prompt=SECRET); time.sleep(.3); lock(1, 'economiseur'); lock(); hook(5, 'Stop', last_assistant_message='Fini.'); time.sleep(.6); check('verrouillé par l’économiseur : rien à l’écran', info()['fenetres'] == 0, info()['fenetres'])
+lock(1, 'heure'); check('l’heure arrive : dans l’encoche, sa languette dit ce qui a fini', bool(until(lambda: info()['languette'] == '1 session terminée', 2)) and info()['ou'] == 'encoche' and info()['points'] == ['done'], (info()['languette'], info()['ou'], info()['points'])); lock(0, 'economiseur'); lock(0); until(lambda: info()['fenetres'] == 0, 2)
 IN = "Verrouillé, toujours dans l'encoche"; bip('switch', IN); bip('pageclose'); lock(); check('sans « toujours dans l’encoche » : il y vit, il y reste', until(lambda: info()['a_l_ecran'], 3) and info()['ou'] == 'encoche', info()['ou']); lock(0); bip.close()
 
 story('il vit dans un coin, sur un Mac à encoche'); bip = Bip(ENCOCHE='1'); bip.settled(); bip.far(); bip('spot', 2); until(lambda: bip('bot')['coin'] == 'en bas à gauche' and bip('bot')['act'] != 'walk', 6)

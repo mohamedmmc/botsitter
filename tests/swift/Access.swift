@@ -66,9 +66,10 @@ extension Bot {
     func tLookLimits() { ClaudeUsage.shared.tForget(); limitsAt = 0 }
     func tVideo(_ on: Bool) { video.tSet(on) }
     func tUnseen(_ on: Bool) { setUnseen("essai", on) }
-    /// Écran verrouillé, économiseur, écrans en veille : ce que macOS annoncerait.
+    /// Écran verrouillé, économiseur, l'heure et le champ du mot de passe, écrans en veille : ce que macOS annoncerait.
     func tLock(_ what: String, _ on: Bool) {
-        if what == "economiseur" { screenSaver = on; followLock(); return }
+        if what == "economiseur" { setScreenSaver(on); return }
+        if what == "heure" { setLockUp(on); return }
         let why = what == "veille" ? "écrans en veille" : Self.lockedWhy
         if on { unseenWhy.insert(why) } else { unseenWhy.remove(why) }
         setUnseen("essai", false)        // (recompte ce qui reste)

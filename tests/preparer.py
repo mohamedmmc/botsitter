@@ -34,7 +34,8 @@ swap('Settings.swift', '        NSApp.activate(ignoringOtherApps: true)\n       
 line = 'private func setUnseen(_ why: String, _ on: Bool) {'
 swap('Bot.swift', line, line + '\n        guard why == "essai" || why == Self.filmWhy else { return }')
 # L'écran verrouillé ou l'économiseur de celui qui teste ne comptent pas : seulement ceux de l'essai.
-swap('Bot.swift', 'self?.screenSaver = on', '_ = on')
+swap('Bot.swift', 'self?.setScreenSaver(on)', '_ = on')
+swap('Bot.swift', 'self?.setLockUp(on)', '_ = on')
 swap('LockScreen.swift', 'NSWorkspace.shared.accessibilityDisplayShouldReduceMotion', 'tStill')
 swap('VideoWatch.swift', 'private func set(_ on: Bool) {', 'private func set(_ on: Bool, essai: Bool = false) {\n        guard on == playing || essai else { return }')
 # Une encoche seulement quand l'essai en veut une, et la même sur tous les Mac (185 × 32 points, au milieu) ; ou l'île des

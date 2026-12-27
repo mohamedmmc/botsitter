@@ -54,7 +54,11 @@ final class LockScene {
     private var ending = false
     private let ear = NotchEar(), tongue = NotchTongue()
     private var tongueEnd: Timer?
+    /// Counted since the screen was locked, even while the screen saver or sleeping displays keep him away.
     private var news = LockNews()
+    private var counting = false
+    /// He was kept away: what happened meanwhile is to be told once he shows.
+    private var missed = false
     private var next: Timer?
     private var record = Record()
 
@@ -92,13 +96,19 @@ final class LockScene {
     private var windows: [NSWindow] { [tongue.window, ear.window, window] }
     private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
+    /// The screen has just been locked: what is over by now is no news.
+    private func count(from models: [BubbleModel]) {
+        guard !counting else { return }
+        counting = true
+        stage?.live = false
+        (stage, ending, missed) = (nil, false, false)
+        news = LockNews()
+        news.hear(models)
+        record = Record()
+    }
+
     func show(_ hero: Hero, unit: CGFloat, at p: LockPlace, _ models: [BubbleModel]) {
-        if stage == nil || ending {
-            stage?.live = false
-            (stage, ending) = (nil, false)
-            news = LockNews()
-            record = Record()
-        }
+        count(from: models)
         if stage == nil || p != place {             // (a screen plugged in or taken away: he lives elsewhere)
             guard let v = LockStage(hero, unit: unit, at: p) else { return }
             stage?.live = false
@@ -116,13 +126,13 @@ final class LockScene {
         count()
         join(window)
         guard !isShown else { return }
-        let back = record.time > 0
         isShown = true
         record.begin()
         stage?.live = true
         fade(to: 1)
         feel(.hello, for: Self.hello)
-        if back { tell() }                          // you come back to a screen that slept: what happened meanwhile
+        if missed { tell() }                        // you come back to a screen that slept: what happened meanwhile
+        missed = false
     }
 
     /// In the space above the lock screen, and in no other.
@@ -160,7 +170,7 @@ final class LockScene {
     }
 
     func hear(_ models: [BubbleModel]) {
-        guard stage != nil, !ending else { return }
+        guard counting else { return }
         let before = news
         news.hear(models)
         guard news != before, isShown else { return }       // (asleep: brought up to date once it shows again)
@@ -172,8 +182,11 @@ final class LockScene {
         else if next == nil { settle(hop: false) }
     }
 
-    /// The displays sleep, or the screen saver has the screen: nothing moves nor is drawn until they are back.
-    func pause() {
+    /// The displays sleep, or the screen saver has the screen: nothing moves nor is drawn until they are back. Often so
+    /// from the start, when the Mac locks by itself.
+    func pause(_ models: [BubbleModel]) {
+        count(from: models)
+        missed = true
         guard isShown else { return }
         isShown = false
         note()
@@ -189,6 +202,7 @@ final class LockScene {
 
     /// Unlocked. The window stays, empty: closing one that is in a space of its own is what crashes others.
     func end() {
+        counting = false
         guard stage != nil, !ending else { return }
         note()
         record.stop()

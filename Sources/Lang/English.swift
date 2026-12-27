@@ -159,6 +159,12 @@ struct English: Texts {
     func allow(_ what: String) -> String { "Allow: \(what)" }
     func allowEdit(_ file: String) -> String { "Allow editing \(file)" }
     func allowFetch(_ url: String) -> String { "Allow reading \(url)" }
+    let allowControl = "Allow control of your Mac"
+    func allowControl(_ apps: String) -> String { "Allow control of \(apps)" }
+    let allowFullControl = "Allow control of the whole screen"
+    func allowSite(_ url: String) -> String { "Allow the site \(url)" }
+    func allowFolder(_ path: String) -> String { "Allow access to the folder \(path)" }
+    let pickFolder = "Pick a folder to open to Claude"
     let planReady = "A plan is ready for your review"
     let severalAnswers = "several answers allowed"
     let aFile = "a file"

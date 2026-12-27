@@ -204,6 +204,12 @@ protocol Texts {
     func allow(_ what: String) -> String
     func allowEdit(_ file: String) -> String
     func allowFetch(_ url: String) -> String
+    var allowControl: String { get }                     // Claude's app asks: computer use, no app named
+    func allowControl(_ apps: String) -> String          // "Notes, Finder +2"
+    var allowFullControl: String { get }                 // the whole screen, mouse and keyboard
+    func allowSite(_ url: String) -> String              // Claude's own browser
+    func allowFolder(_ path: String) -> String
+    var pickFolder: String { get }                       // the folder picker is open
     var planReady: String { get }
     var severalAnswers: String { get }       // after a question you can answer with several of its options
     var aFile: String { get }

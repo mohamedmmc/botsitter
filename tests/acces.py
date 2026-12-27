@@ -1,5 +1,5 @@
-"""Ce que l’app Claude te demande elle-même (contrôler le Mac, ouvrir un site, choisir un dossier) : Claude Code n’en dit
-rien, Bip le voit à l’appel qui ne finit pas."""
+"""Contrôler le Mac, ouvrir un site, choisir un dossier : la carte d’une autorisation, ou, quand l’app Claude demande sans
+Claude Code, celle que Bip montre parce que l’appel ne finit pas."""
 from lib import *
 
 home(); bip = Bip(); bip.settled(); bip.far()

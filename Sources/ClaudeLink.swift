@@ -1583,10 +1583,11 @@ final class ClaudeLink {
 
     // MARK: Asked by Claude's app itself
 
-    /// The tools for which Claude's app asks for your OK by itself, once the call has started: control of an app or of
-    /// the whole screen, a site, a folder to pick. Claude Code knows nothing of it: no PermissionRequest, no
-    /// notification, only the start of the call and its end. (A site or a file asked for in the middle of an ordinary
-    /// browser tool can't be told from a slow page: not here.)
+    /// The tools for which Claude's app has a request of its own: control of an app or of the whole screen, a site, a
+    /// folder to pick. A PermissionRequest usually comes with it (seen with 2.1.354), and the card has its buttons. But
+    /// the app may also ask once the call has started, after an Allow on the card for one: Claude Code then says nothing,
+    /// only when the call ends. (A site or a file asked for in the middle of an ordinary browser tool can't be told
+    /// from a slow page: not here.)
     static let askedByApp: Set<String> = [
         "mcp__computer-use__request_access", "mcp__computer-use__request_full_control",
         "mcp__Claude_Browser__request_access", "mcp__ccd_directory__request_directory",
@@ -1595,8 +1596,8 @@ final class ClaudeLink {
     /// with your OK to wait for, never in less than 2.8 s.
     static let appAskDelay: TimeInterval = 2
 
-    /// Such a call started: if it isn't over in a moment, Claude's app is asking you. The card says what, without
-    /// buttons (only the app can take the answer): a click opens the session.
+    /// Such a call started, and no request came: if it isn't over in a moment, the app is asking you. The card says
+    /// what, without buttons (only the app can take the answer): a click opens the session.
     private func expectAppAsk(_ s: ClaudeSession, _ call: ClaudeSession.Call) {
         guard Self.askedByApp.contains(call.tool), !s.unattended else { return }
         func underWay(_ s: ClaudeSession) -> Bool {

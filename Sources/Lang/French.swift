@@ -159,6 +159,12 @@ struct French: Texts {
     func allow(_ what: String) -> String { "Autoriser : \(what)" }
     func allowEdit(_ file: String) -> String { "Autoriser la modification de \(file)" }
     func allowFetch(_ url: String) -> String { "Autoriser la lecture de \(url)" }
+    let allowControl = "Autoriser le contrôle de ton Mac"
+    func allowControl(_ apps: String) -> String { "Autoriser le contrôle de \(apps)" }
+    let allowFullControl = "Autoriser le contrôle de tout l'écran"
+    func allowSite(_ url: String) -> String { "Autoriser le site \(url)" }
+    func allowFolder(_ path: String) -> String { "Autoriser l'accès au dossier \(path)" }
+    let pickFolder = "Choisir un dossier à ouvrir à Claude"
     let planReady = "Un plan est prêt, à toi de le valider"
     let severalAnswers = "plusieurs réponses possibles"
     let aFile = "un fichier"

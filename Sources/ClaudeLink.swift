@@ -255,6 +255,7 @@ final class ClaudeSession {
     var checkedSize: UInt64?     // its transcript's size when last read for an Esc mark (read again once it grows)
     var escWatch: TranscriptWatch?   // its transcript, watched for that mark while it works (see `watchForEsc`)
     var sendsInterrupt = false   // its Claude Code says so itself when you press Esc: nothing to watch
+    var appAskWatch: TranscriptWatch?   // where the end of what Claude's app asks you is written (see `watchAppAsk`)
     var appBundleID: String?
     var tty: String?             // its terminal (Terminal, iTerm2): a click brings back that very tab
     var pid: Int32?              // its Claude Code process
@@ -790,7 +791,10 @@ final class ClaudeLink {
 
     /// The sessions changed: bubbles and menu now, the file a little later.
     private func changed() {
-        for s in sessions.values { watchForEsc(s) }
+        for s in sessions.values {
+            watchForEsc(s)
+            watchAppAsk(s)
+        }
         onChange?()
         scheduleSave()
     }
@@ -855,6 +859,7 @@ final class ClaudeLink {
         }
         guard !sessions.isEmpty else { return }
         savedKey = saveKey
+        sessions.values.forEach(watchAppAsk)        // perhaps answered while Bip was away
         bot.claudeMode = overall
         onChange?()
     }
@@ -991,6 +996,7 @@ final class ClaudeLink {
                     s.state = .working
                 }
                 if !tool.hasPrefix("mcp__ccd_") { s.doing(text) }
+                expectAppAsk(s, call)
                 if e.agentID == nil, !s.unattended { bot.claudeTool = Self.toolKind(tool) }    // what Bip mimes: the main agent only
             }
 
@@ -1410,6 +1416,7 @@ final class ClaudeLink {
     private func received(_ a: PermissionAsk) {
         guard !isClosed(a.event), let tool = a.event.toolName, let call = ClaudeSession.Call(a.event) else { return a.pass() }
         let s = touch(a.event)
+        guard !Self.controlOfTheMac.contains(tool) else { return a.pass() }     // its card: see `expectAppAsk`
         if s.restoredWait {      // a new request: what it waited on before Bip restarted is behind it
             s.restoredWait = false
             s.awaited.removeAll()
@@ -1523,12 +1530,14 @@ final class ClaudeLink {
         guard let s = sessions[sessionID], let a = s.asks.first(where: { $0.id == id }),
               a.event.toolName != "AskUserQuestion" else { return }      // a question is answered by `reply` only
         settle(s, a) { a.answer(allow: allow) }
+        if allow { allowedOnCard(s, a) }
     }
 
     /// A click on "Always allow".
     func always(sessionID: String, ask id: UUID) {
         guard let s = sessions[sessionID], let a = s.asks.first(where: { $0.id == id }), a.always != nil else { return }
         settle(s, a) { a.answerAlways() }
+        allowedOnCard(s, a)
     }
 
     /// Your answers to Claude's questions, all of them at once. The questions and their options are read again from the
@@ -1564,6 +1573,113 @@ final class ClaudeLink {
     /// The request was answered (here or in Claude): its call no longer holds the session.
     private func forget(_ a: PermissionAsk, in s: ClaudeSession) {
         s.awaited.removeAll { $0.agentID == a.event.agentID && $0.matches(a.event.toolName, a.event.toolInput, useID: nil) }
+    }
+
+    /// Claude Code asked first, as for any tool: the call only starts now, and Claude's app may ask in its turn.
+    private func allowedOnCard(_ s: ClaudeSession, _ a: PermissionAsk) {
+        guard var call = ClaudeSession.Call(a.event) else { return }
+        call.useID = call.useID ?? s.announced.last { $0.agentID == call.agentID && $0.matches(call.tool, call.input, useID: nil) }?.useID
+        expectAppAsk(s, call)
+    }
+
+    // MARK: Asked by Claude's app itself
+
+    /// Control of an app or of the whole screen. Its PermissionRequest is left to Claude: an Allow from the card doesn't
+    /// settle it (Claude's app still waits for its own answer), and one comes even with nothing to ask you, the app being
+    /// allowed already (both seen with 2.1.354). What tells is a call that lasts.
+    static let controlOfTheMac: Set<String> = ["mcp__computer-use__request_access", "mcp__computer-use__request_full_control"]
+    /// The tools for which Claude's app has a request of its own: that control, a site, a folder to pick. For the last
+    /// two, a PermissionRequest gives the card its buttons; the app may still ask once the call has started, and Claude
+    /// Code then says nothing until it ends. (A site or a file asked for in the middle of an ordinary browser tool
+    /// can't be told from a slow page: not here.)
+    static let askedByApp = controlOfTheMac.union(["mcp__Claude_Browser__request_access", "mcp__ccd_directory__request_directory"])
+    /// Nothing to ask you (allowed already, no such app), these calls end within a second (measured: 1 s at most);
+    /// with your OK to wait for, never in less than 2.8 s.
+    static let appAskDelay: TimeInterval = 2
+
+    /// Such a call started, with no request on the card: if it isn't over in a moment, the app is asking you. The card
+    /// says what, without buttons (only the app can take the answer): a click opens the session.
+    private func expectAppAsk(_ s: ClaudeSession, _ call: ClaudeSession.Call) {
+        guard Self.askedByApp.contains(call.tool), !s.unattended else { return }
+        func underWay(_ s: ClaudeSession) -> Bool {
+            func same(_ c: ClaudeSession.Call) -> Bool { c.agentID == call.agentID && c.matches(call.tool, call.input, useID: call.useID) }
+            return sessions[s.id] === s && s.announced.contains(where: same) && !s.awaited.contains(where: same)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.appAskDelay) { [weak self, weak s] in
+            guard let self, let s, underWay(s) else { return }
+            let path = Self.transcript(of: call, in: s)
+            self.escQueue.async {
+                let over = Self.hasResult(call, in: path)       // refused by Claude itself: that call has no end event
+                DispatchQueue.main.async {
+                    guard !over, underWay(s) else { return }
+                    let first = s.state != .waiting, cwd = s.cwd
+                    s.state = .waiting
+                    self.waitOn(s, call)
+                    s.waitingFor { Self.waitText(call, cwd: cwd) }
+                    self.needsYou(s, urgent: first)
+                    self.bot.claudeMode = self.overall
+                    self.changed()
+                }
+            }
+        }
+    }
+
+    /// While the card shows such a request, the transcript is watched for the call's result: Claude may refuse it by
+    /// itself a few seconds late (auto mode takes a moment to decide), and no event says so.
+    private func watchAppAsk(_ s: ClaudeSession) {
+        guard s.state == .waiting, let call = s.awaited.last(where: { Self.askedByApp.contains($0.tool) && $0.useID != nil }),
+              let path = Self.transcript(of: call, in: s) else { return s.appAskWatch = nil }
+        guard s.appAskWatch?.path != path else { return }
+        let id = s.id
+        let look = { [weak self] in
+            guard Self.hasResult(call, in: path) else { return }
+            DispatchQueue.main.async {
+                guard let self, let s = self.sessions[id], s.awaited.contains(where: { $0.useID == call.useID }) else { return }
+                s.appAskWatch = nil
+                s.announced.removeAll { $0.useID == call.useID }
+                s.awaited.removeAll { $0.useID == call.useID }
+                self.release(s)
+                self.bot.claudeMode = self.overall
+                self.changed()
+            }
+        }
+        s.appAskWatch = TranscriptWatch(path, on: escQueue, look)
+        escQueue.async(execute: look)           // written meanwhile
+    }
+
+    /// Where this call's result is written: a subagent has a transcript of its own, next to the session's.
+    private static func transcript(of call: ClaudeSession.Call, in s: ClaudeSession) -> String? {
+        guard let path = s.transcript, let agent = call.agentID else { return s.transcript }
+        return (path as NSString).deletingPathExtension + "/subagents/agent-\(agent).jsonl"
+    }
+
+    /// Its number alone proves nothing: Claude Code (2.1.354) also writes it as the call starts ("data-flow-records").
+    private static func hasResult(_ call: ClaudeSession.Call, in path: String?) -> Bool {
+        guard let path, let id = call.useID, let end = tail(path, 256 << 10) else { return false }
+        let number = Data("\"tool_use_id\":\"\(id)\"".utf8), result = Data("\"type\":\"tool_result\"".utf8)
+        return end.split(separator: 0x0A).contains { $0.range(of: number) != nil && $0.range(of: result) != nil }
+    }
+
+    /// What Claude's app asks, on the card. Nil for any other tool.
+    private static func appAskText(tool: String, input: [String: Any]) -> String? {
+        switch tool {
+        case "mcp__computer-use__request_access":
+            let apps = (input["apps"] as? [String] ?? []).map { oneLine(appName($0), 40) }.filter { !$0.isEmpty }
+            return apps.isEmpty ? txt.allowControl : txt.allowControl(apps.prefix(3).joined(separator: ", ") + (apps.count > 3 ? " +\(apps.count - 3)" : ""))
+        case "mcp__computer-use__request_full_control": return txt.allowFullControl
+        case "mcp__Claude_Browser__request_access": return txt.allowSite(codeLine(input["url"] as? String ?? txt.aWebPage, 60))
+        case "mcp__ccd_directory__request_directory":
+            guard let path = input["path"] as? String, !path.isEmpty else { return txt.pickFolder }
+            return txt.allowFolder(cardPath(path, roots: []).name)
+        default: return nil
+        }
+    }
+
+    /// An app Claude names by its identifier ("com.apple.TextEdit"), as the Finder shows it; anything else as it is.
+    private static func appName(_ s: String) -> String {
+        guard s.contains("."), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: s) else { return s }
+        let name = FileManager.default.displayName(atPath: url.path)
+        return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
     }
 
     /// The round ended or moved on: whatever is still open is Claude's to ask.
@@ -1675,6 +1791,7 @@ final class ClaudeLink {
             return txt.allow(describe(tool: tool, input: input)) + " (" + place.name + (place.outside ? ", \(txt.outsideProject)" : "") + ")"
         case "WebFetch": return txt.allowFetch(codeLine(input["url"] as? String ?? txt.aWebPage, 60))
         default:
+            if let text = appAskText(tool: tool, input: input) { return text }
             // An MCP tool: its server and the tool itself (`create_issue` and `delete_repo` aren't the same OK).
             if let name = mcpName(tool) { return txt.allow(oneLine(name, 90)) }
             // Another tool that runs a command (Monitor, PowerShell): the command, as for Bash.

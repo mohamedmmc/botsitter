@@ -13,6 +13,8 @@ def write(path, text):
     with open(path, 'a') as f: f.write(text)
 def start(i): write(talk(i), ''); hook(i, 'UserPromptSubmit', prompt='a', transcript_path=talk(i))
 def call(i, tool, id, agent=None, event='PreToolUse', **given):
+    if event == 'PreToolUse' and tool.startswith('mcp__'):      # Claude Code (2.1.354) écrit déjà le numéro de l’appel quand il commence
+        write(talk(i) if not agent else f'{talk(i)[:-6]}/subagents/agent-{agent}.jsonl', json.dumps(dict(type='data-flow-records', v=1, sessionId=sid(i), records=[dict(tool_name=tool, tool_use_id=id)]), separators=(',', ':')) + '\n')
     hook(i, event, tool_name=tool, tool_use_id=id, tool_input=given, transcript_path=talk(i), **(dict(agent_id=agent) if agent else {}))
 def end(i, tool, id, **more): call(i, tool, id, event='PostToolUse', **more)
 def refused(path, id):      # ce que Claude Code écrit quand il refuse lui-même : aucun événement ne le dit

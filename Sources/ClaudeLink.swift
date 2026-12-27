@@ -1652,9 +1652,11 @@ final class ClaudeLink {
         return (path as NSString).deletingPathExtension + "/subagents/agent-\(agent).jsonl"
     }
 
+    /// Its number alone proves nothing: Claude Code (2.1.354) also writes it as the call starts ("data-flow-records").
     private static func hasResult(_ call: ClaudeSession.Call, in path: String?) -> Bool {
-        guard let path, let id = call.useID else { return false }
-        return tail(path, 256 << 10)?.range(of: Data("\"tool_use_id\":\"\(id)\"".utf8), options: .backwards) != nil
+        guard let path, let id = call.useID, let end = tail(path, 256 << 10) else { return false }
+        let number = Data("\"tool_use_id\":\"\(id)\"".utf8), result = Data("\"type\":\"tool_result\"".utf8)
+        return end.split(separator: 0x0A).contains { $0.range(of: number) != nil && $0.range(of: result) != nil }
     }
 
     /// What Claude's app asks, on the card. Nil for any other tool.

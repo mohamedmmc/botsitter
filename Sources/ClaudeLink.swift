@@ -1416,6 +1416,7 @@ final class ClaudeLink {
     private func received(_ a: PermissionAsk) {
         guard !isClosed(a.event), let tool = a.event.toolName, let call = ClaudeSession.Call(a.event) else { return a.pass() }
         let s = touch(a.event)
+        guard !Self.controlOfTheMac.contains(tool) else { return a.pass() }     // its card: see `expectAppAsk`
         if s.restoredWait {      // a new request: what it waited on before Bip restarted is behind it
             s.restoredWait = false
             s.awaited.removeAll()
@@ -1583,21 +1584,21 @@ final class ClaudeLink {
 
     // MARK: Asked by Claude's app itself
 
-    /// The tools for which Claude's app has a request of its own: control of an app or of the whole screen, a site, a
-    /// folder to pick. A PermissionRequest usually comes with it (seen with 2.1.354), and the card has its buttons. But
-    /// the app may also ask once the call has started, after an Allow on the card for one: Claude Code then says nothing,
-    /// only when the call ends. (A site or a file asked for in the middle of an ordinary browser tool can't be told
-    /// from a slow page: not here.)
-    static let askedByApp: Set<String> = [
-        "mcp__computer-use__request_access", "mcp__computer-use__request_full_control",
-        "mcp__Claude_Browser__request_access", "mcp__ccd_directory__request_directory",
-    ]
+    /// Control of an app or of the whole screen. Its PermissionRequest is left to Claude: an Allow from the card doesn't
+    /// settle it (Claude's app still waits for its own answer), and one comes even with nothing to ask you, the app being
+    /// allowed already (both seen with 2.1.354). What tells is a call that lasts.
+    static let controlOfTheMac: Set<String> = ["mcp__computer-use__request_access", "mcp__computer-use__request_full_control"]
+    /// The tools for which Claude's app has a request of its own: that control, a site, a folder to pick. For the last
+    /// two, a PermissionRequest gives the card its buttons; the app may still ask once the call has started, and Claude
+    /// Code then says nothing until it ends. (A site or a file asked for in the middle of an ordinary browser tool
+    /// can't be told from a slow page: not here.)
+    static let askedByApp = controlOfTheMac.union(["mcp__Claude_Browser__request_access", "mcp__ccd_directory__request_directory"])
     /// Nothing to ask you (allowed already, no such app), these calls end within a second (measured: 1 s at most);
     /// with your OK to wait for, never in less than 2.8 s.
     static let appAskDelay: TimeInterval = 2
 
-    /// Such a call started, and no request came: if it isn't over in a moment, the app is asking you. The card says
-    /// what, without buttons (only the app can take the answer): a click opens the session.
+    /// Such a call started, with no request on the card: if it isn't over in a moment, the app is asking you. The card
+    /// says what, without buttons (only the app can take the answer): a click opens the session.
     private func expectAppAsk(_ s: ClaudeSession, _ call: ClaudeSession.Call) {
         guard Self.askedByApp.contains(call.tool), !s.unattended else { return }
         func underWay(_ s: ClaudeSession) -> Bool {

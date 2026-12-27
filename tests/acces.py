@@ -1,5 +1,5 @@
-"""Contrôler le Mac, ouvrir un site, choisir un dossier : la carte d’une autorisation, ou, quand l’app Claude demande sans
-Claude Code, celle que Bip montre parce que l’appel ne finit pas."""
+"""Contrôler le Mac, ouvrir un site, choisir un dossier : l’app Claude attend sa propre réponse, et Bip le voit à l’appel
+qui ne finit pas."""
 from lib import *
 
 home(); bip = Bip(); bip.settled(); bip.far()
@@ -57,9 +57,16 @@ check('personne devant la session : pas de carte', quiet(13, 3) == {'working'})
 story('un sous-agent'); own = talk(10)[:-6] + '/subagents/agent-z.jsonl'; start(10); hook(10, 'SubagentStart', agent_id='z'); write(own, ''); call(10, CU + 'request_access', 'a', agent='z', **NOTES)
 check('sa demande t’attend aussi', state(10, 'waiting')); refused(own, 'a'); check('son refus est lu dans sa propre conversation', state(10, 'working', 2))
 
-story('Claude Code demande d’abord'); start(11); call(11, CU + 'request_access', 'a', **NOTES); p = ask(11, 40, CU + 'request_access', **NOTES); check('sa carte a ses boutons', bool(bip.ready(sid(11))) and S(11)['etat'] == 'waiting')
-time.sleep(2.2); check('ils restent', row(11)['allow'] == 'Autoriser', row(11)['allow']); bip('hover', sid(11)); check('Autoriser', bip('click', 'allow', sid(11)) == 'ok' and '"allow"' in p.communicate()[0] if p.stdin is None or not setattr(p, 'stdin', None) else False); bip.far()
-check('au travail', state(11, 'working', 2)); check('puis l’app Claude demande à son tour', state(11, 'waiting', 4) and bool(until(lambda: row(11).get('mode') == 'card' and row(11)['allow'] == '', 3)), row(11)); end(11, CU + 'request_access', 'a', **NOTES); check('et c’est réglé', state(11, 'working', 2))
+story('Claude Code l’annonce aussi : pas de boutons pour le contrôle du Mac'); start(11); at = time.time(); p = ask(11, 40, CU + 'request_access', **NOTES); call(11, CU + 'request_access', 'a', **NOTES)
+said = p.wait(5) == 0 and p.stdout.read(); check('sa demande lui est rendue aussitôt, sans réponse', said == '' and time.time() - at < 2, f'{said!r} en {time.time() - at:.1f} s')
+check('la carte vient quand l’appel dure', state(11, 'waiting', 4)); r = bip.card(sid(11)) or {}; check('sans bouton', r.get('corps') == 'Autoriser le contrôle de TextEdit, Notes' and r['allow'] == '' and r['always'] == '', r)
+end(11, CU + 'request_access', 'a', **NOTES); check('répondu dans Claude : au travail', state(11, 'working', 2))
+start(14); bip.far(); until(lambda: bip('bot')['act'] != 'alert', 6); p = ask(14, 40, CU + 'request_access', **NOTES); call(14, CU + 'request_access', 'a', **NOTES); time.sleep(.2); end(14, CU + 'request_access', 'a', **NOTES)
+check('annoncé alors que tout est accordé : Bip ne dit rien', quiet(14, 3) == {'working'} and bip('bot')['act'] != 'alert', bip('bot')['act']); p.wait(5)
+
+story('un site : la carte a ses boutons'); WEB = dict(url='https://exemple.fr'); start(15); call(15, SITE, 'a', **WEB); p = ask(15, 40, SITE, **WEB); check('Autoriser et Refuser', bool(bip.ready(sid(15))) and S(15)['etat'] == 'waiting')
+time.sleep(2.2); check('ils restent', row(15)['allow'] == 'Autoriser', row(15)['allow']); bip('hover', sid(15)); check('Autoriser', bip('click', 'allow', sid(15)) == 'ok' and p.wait(5) == 0 and '"allow"' in p.stdout.read()); bip.far()
+check('au travail', state(15, 'working', 2)); check('et si l’app Claude attend encore, la carte revient sans bouton', state(15, 'waiting', 4) and bool(until(lambda: row(15).get('mode') == 'card' and row(15)['allow'] == '', 3)), row(15)); end(15, SITE, 'a', **WEB); check('et c’est réglé', state(15, 'working', 2))
 
 story('Bip redémarre pendant ce temps'); start(12); call(12, CU + 'request_access', 'a', **NOTES); state(12, 'waiting'); bip.close(); refused(talk(12), 'a'); bip = Bip(); bip.settled()
 check('réglé entre-temps : la carte ne reste pas', state(12, 'working', 5), S(12))

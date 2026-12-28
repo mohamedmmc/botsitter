@@ -56,7 +56,8 @@ jobs:
           hdiutil verify -quiet build.noindex/Botsitter.dmg
           hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/botsitter" build.noindex/Botsitter.dmg
           APP="$RUNNER_TEMP/botsitter/Install Botsitter.app"
-          codesign --verify --deep --strict "$APP"
+          codesign --verify --deep --strict --all-architectures "$APP"
+          lipo "$APP/Contents/MacOS/Botsitter" -verify_arch arm64 x86_64      # les Mac Apple et les Mac Intel
           ls "$APP/Contents/Resources/"setup-*.png "$APP/Contents/Resources/Bip.icns"
           REF=$(defaults read "$APP/Contents/Info" BipBuildRef)
           echo "Version dans l'image : $VERSION, $REF"; echo "ref=$REF" >> "$GITHUB_OUTPUT"
@@ -86,9 +87,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Les seuls macOS sur Apple Silicon que GitHub prête. À la fusion, macOS 26 seulement : les Mac en macOS 15 manquent
-        # parfois pendant des heures, et la publication attendrait. La pull request les a déjà essayés.
-        mac: ${{ fromJSON(github.event_name == 'push' && '["macos-26"]' || '["macos-15", "macos-26"]') }}
+        # Les seuls macOS sur Apple Silicon que GitHub prête, et un Mac Intel (installation et mise à jour seulement). À la
+        # fusion, macOS 26 sur Apple Silicon seulement : les autres manquent parfois pendant des heures, et la publication
+        # attendrait. La pull request les a déjà essayés.
+        mac: ${{ fromJSON(github.event_name == 'push' && '["macos-26"]' || '["macos-15", "macos-26", "macos-26-intel"]') }}
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 25
     env:
@@ -102,7 +104,7 @@ jobs:
       - name: Installation et mise à jour
         run: ./tests/installation.sh "$(find "$PWD/recu" -name Botsitter.dmg)" "Botsitter · $REF"
       - name: Comportement
-        if: github.event_name == 'pull_request' && !cancelled()
+        if: github.event_name == 'pull_request' && !cancelled() && !endsWith(matrix.mac, '-intel')
         run: BIP_ESSAI="$(find "$PWD/recu" -name bip-essai)" ./tests/run.sh
 
   publier:
@@ -124,7 +126,7 @@ jobs:
           VERSION: ${{ needs.image.outputs.version }}
         run: |
           cat > notes.md <<'NOTES'
-          **Install**: paste this in Terminal, then double-click “Install Botsitter”. You need a Mac with Apple silicon (M1 or later) and macOS 13 or later.
+          **Install**: paste this in Terminal, then double-click “Install Botsitter”. It works on Macs with Apple silicon (M1 or later) or Intel, from macOS 13.
 
           ```bash
           curl -fL -o /tmp/Botsitter.dmg https://github.com/mohamedmmc/botsitter/releases/latest/download/Botsitter.dmg && open /tmp/Botsitter.dmg

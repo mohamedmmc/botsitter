@@ -54,10 +54,20 @@ LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchService
 rm -rf "$WORK"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-echo "→ Compilation…"
-swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.0" \
-  -framework AppKit -framework SceneKit -framework Metal -framework ServiceManagement -framework ScreenCaptureKit -framework Intents \
-  Sources/*.swift Sources/Lang/*.swift -o "$BIN"
+# Pour la puce de ce Mac seulement (plus rapide), ou pour celles de BIP_PUCES : make-dmg.sh demande les deux, pour qu'une
+# seule app aille aux Mac Apple et aux Mac Intel. Chacune dans son dossier : le nom du fichier est celui du module Swift.
+read -ra PUCES <<< "${BIP_PUCES:-$(uname -m)}"
+echo "→ Compilation (${PUCES[*]})…"
+PIDS=()
+for puce in "${PUCES[@]}"; do
+  mkdir -p "$WORK/$puce"
+  swiftc -O -swift-version 5 -target "$puce-apple-macos13.0" \
+    -framework AppKit -framework SceneKit -framework Metal -framework ServiceManagement -framework ScreenCaptureKit -framework Intents \
+    Sources/*.swift Sources/Lang/*.swift -o "$WORK/$puce/Botsitter" & PIDS+=($!)
+done
+for p in "${PIDS[@]}"; do wait "$p"; done
+if [[ ${#PUCES[@]} -gt 1 ]]; then lipo -create "$WORK"/*/Botsitter -output "$BIN"; else mv "$WORK/${PUCES[0]}/Botsitter" "$BIN"; fi
+for puce in "${PUCES[@]}"; do rm -rf "${WORK:?}/$puce"; done
 
 cp Info.plist "$APP/Contents/Info.plist"
 for kv in "CFBundleIdentifier=$ID" "CFBundleName=$NAME" "CFBundleDisplayName=$NAME" "BipBuildRef=$REF" \

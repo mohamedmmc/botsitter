@@ -19,7 +19,8 @@ OUT="$WORK/Botsitter.dmg"
 
 # --no-build: the Botsitter.app already in build.noindex (reset-client.sh has just built it).
 # The release (local.bip.desktopbot), built from this folder: what a client gets.
-[[ "${1:-}" == "--no-build" ]] || BIP_VARIANT=release ./build.sh --no-install
+# One app for both chips: Apple silicon and Intel.
+[[ "${1:-}" == "--no-build" ]] || BIP_PUCES="arm64 x86_64" BIP_VARIANT=release ./build.sh --no-install
 
 echo "→ Contenu de l'image disque…"
 rm -rf "$STAGE" "$RW" "$OUT"

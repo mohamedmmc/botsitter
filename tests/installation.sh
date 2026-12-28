@@ -27,6 +27,9 @@ tourne()     { pgrep -f "^$1/Contents/MacOS/Botsitter\$"; }
 arrete()     { ! tourne "$1"; }
 quitte()     { pkill -f "^$1/Contents/MacOS/Botsitter\$" || true; attends "quitté : $(basename "$1")" arrete "$1"; }
 version()    { curl -s -m 3 127.0.0.1:47823/state | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin)["version"] != sys.argv[1])' "$WANT"; }
+# Claude travaille (par le hook que l'app emporte) : Bip code, et dessine plusieurs images par seconde.
+travaille()  { printf '{"hook_event_name":"UserPromptSubmit","session_id":"essai","cwd":"%s","prompt":"essai"}' "$HOME" | bash "$APP/Contents/Resources/bip-hook.sh"; }
+rendu()      { curl -s -m 3 127.0.0.1:47823/state | python3 -c 'import json,sys; r = json.load(sys.stdin)["rendu"]; sys.exit(not ('"$1"'))'; }
 muet()       { ! curl -s -m 3 127.0.0.1:47823/state; }
 ejectee()    { [[ ! -d /Volumes/Botsitter ]]; }
 reglage()    { [[ "$(defaults read "$ID" "$1" 2>/dev/null)" == "$2" ]]; }
@@ -57,6 +60,11 @@ quitte "$APP"
 defaults write "$ID" setupDone -bool true
 open "$APP"
 attends "Bip tourne, en ${WANT}" version
+travaille
+# Une carte graphique qui ne suit pas ferait tomber l'app ici. Certains Mac de GitHub n'en ont pas : Bip y est en pixels.
+if rendu 'r["couche_3d"].startswith("aucune")'; then echo "     (pas de carte graphique sur ce Mac : 3D pas essayée)"
+else attends "il se dessine en 3D" rendu 'r["images_3d_par_s"] >= 1'; fi
+verifie "et il tourne toujours" version
 
 echo "== mise à jour d'une version déjà installée, dans ~/Applications et sous son ancien nom"
 defaults write "$ID" style pixel

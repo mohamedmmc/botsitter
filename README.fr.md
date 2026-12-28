@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/mohamedmmc/botsitter/releases/latest/download/Botsitter.dmg"><img src="docs/images/fr/telecharger.webp" width="290" alt="Télécharger Botsitter"></a>
   <br>
-  <sub>Gratuit · Mac avec puce Apple (M1 ou plus récent) · macOS 13 ou plus</sub>
+  <sub>Gratuit · Mac avec puce Apple ou Intel · macOS 13 ou plus</sub>
 </p>
 
 ## 👋 Voici Bip
@@ -166,7 +166,7 @@ Pour ne rien laisser du tout, supprime aussi le dossier `~/.bip`, lance `default
 <summary><b>Ça marche sur mon Mac ?</b></summary>
 <br>
 
-Il faut une puce Apple (M1 ou plus récent) et macOS 13 ou plus. Botsitter est essayé sur macOS 26. Sur les versions plus anciennes, il devrait marcher, mais ce n'est pas encore vérifié : [dis-nous](https://github.com/mohamedmmc/botsitter/issues/new?template=bug.yml) !
+Il faut macOS 13 ou plus, avec une puce Apple ou Intel : le même téléchargement va aux deux. Botsitter est essayé sur macOS 26 avec une puce Apple. Sur un Mac Intel ou une version plus ancienne, il devrait marcher aussi, mais c'est bien moins essayé : [dis-nous](https://github.com/mohamedmmc/botsitter/issues/new?template=bug.yml) !
 </details>
 
 **Un souci ?** Dans le menu de Bip › **Réglages…** › **Général** › **Signaler un problème…**, ou [ici](https://github.com/mohamedmmc/botsitter/issues/new?template=bug.yml).

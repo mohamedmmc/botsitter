@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 compiler() {   # $1 : le programme à écrire
   local src; src="$(mktemp -d "${TMPDIR:-/tmp}/bip-src.XXXXXX")"
   python3 tests/preparer.py "$PWD" "$src/Sources"
-  swiftc -O -swift-version 5 -target arm64-apple-macos13.0 "$src"/Sources/*.swift -o "$1"
+  swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.0" "$src"/Sources/*.swift -o "$1"
   rm -rf "$src"
 }
 

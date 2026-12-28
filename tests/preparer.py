@@ -33,9 +33,8 @@ swap('CardReply.swift', '        makeKey()', f'        if {ENV}["CLAVIER"] != ni
 swap('Settings.swift', '        NSApp.activate(ignoringOtherApps: true)\n        window.makeKeyAndOrderFront(nil)', '        window.setFrameOrigin(NSPoint(x: -4000, y: -4000))\n        window.orderFrontRegardless()')
 line = 'private func setUnseen(_ why: String, _ on: Bool) {'
 swap('Bot.swift', line, line + '\n        guard why == "essai" || why == Self.filmWhy else { return }')
-# L'écran verrouillé ou l'économiseur de celui qui teste ne comptent pas : seulement ceux de l'essai.
-swap('Bot.swift', 'self?.setScreenSaver(on)', '_ = on')
-swap('Bot.swift', 'self?.setLockUp(on)', '_ = on')
+# L'écran verrouillé de celui qui teste ne compte pas : seulement celui de l'essai.
+swap('Bot.swift', 'self?.lockScene?.someoneIsBack()', '_ = self')
 swap('LockScreen.swift', 'NSWorkspace.shared.accessibilityDisplayShouldReduceMotion', 'tStill')
 swap('VideoWatch.swift', 'private func set(_ on: Bool) {', 'private func set(_ on: Bool, essai: Bool = false) {\n        guard on == playing || essai else { return }')
 # Une encoche seulement quand l'essai en veut une, et la même sur tous les Mac (185 × 32 points, au milieu) ; ou l'île des

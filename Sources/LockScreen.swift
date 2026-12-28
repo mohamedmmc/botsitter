@@ -54,10 +54,11 @@ final class LockScene {
     private var ending = false
     private let ear = NotchEar(), tongue = NotchTongue()
     private var tongueEnd: Timer?
-    /// Counted since the screen was locked, even while the screen saver or sleeping displays keep him away.
+    /// Counted since the screen was locked, even while sleeping displays keep him away.
     private var news = LockNews()
     private var counting = false
-    /// He was kept away: what happened meanwhile is to be told once he shows.
+    /// Something happened, maybe with nobody in front of the Mac (the screen saver runs, the displays sleep): to be told
+    /// again to whoever comes back.
     private var missed = false
     private var next: Timer?
     private var record = Record()
@@ -175,15 +176,21 @@ final class LockScene {
         news.hear(models)
         guard news != before, isShown else { return }       // (asleep: brought up to date once it shows again)
         count()
-        if news.waiting > before.waiting || news.done > before.done || news.failed > before.failed { tell() }
+        if news.waiting > before.waiting || news.done > before.done || news.failed > before.failed { tell(); missed = true }
         else if tongue.isOpen { if news.calls { tell() } else { hush(animated: true) } }      // (answered from your phone: it goes back up)
         if news.waiting > before.waiting { settle(hop: true) }
         else if news.done > before.done, news.waiting == 0 { feel(still ? .hello : .party, for: still ? Self.hello : Self.party) }
         else if next == nil { settle(hop: false) }
     }
 
-    /// The displays sleep, or the screen saver has the screen: nothing moves nor is drawn until they are back. Often so
-    /// from the start, when the Mac locks by itself.
+    /// The clock and the password field have come up.
+    func someoneIsBack() {
+        guard isShown, missed else { return }               // (displays still asleep: `show` tells it)
+        missed = false
+        tell()
+    }
+
+    /// The displays sleep: nothing moves nor is drawn until they are back.
     func pause(_ models: [BubbleModel]) {
         count(from: models)
         missed = true

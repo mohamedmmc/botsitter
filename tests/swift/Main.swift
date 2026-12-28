@@ -366,7 +366,7 @@ func run(_ c: [String]) -> Any {
     case "reduce": bot.tReduce(c[1] == "1"); return "ok"
     case "full": bot.tFull(c[1] == "0" ? nil : c[1]); return "ok"
     case "unseen": bot.tUnseen(c[1] == "1"); return "ok"
-    case "lock": bot.tLock(c[1], c[2] == "1"); return "ok"     // verrou, economiseur, heure ou veille
+    case "lock": bot.tLock(c[1], c[2] == "1"); return "ok"     // verrou, heure (elle s’affiche) ou veille
     case "locked": return bot.tLockInfo
     case "lockstill": tStill = c[1] == "1"; return "ok"
     case "video": bot.tVideo(c[1] == "1"); return "ok"

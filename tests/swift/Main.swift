@@ -372,6 +372,8 @@ func run(_ c: [String]) -> Any {
         for _ in 0..<Int(c[1])! { NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp) }
         return "ok"
     case "espace": return bot.tSpace
+    case "dock": tDock = (c[1], c[2] == "1"); return "ok"     // où est le Dock (bottom, left, right), et s'il se cache
+    case "fenetre": return bot.tWindowInfo
     case "lockstill": tStill = c[1] == "1"; return "ok"
     case "video": bot.tVideo(c[1] == "1"); return "ok"
     case "foreign":             // ces connexions (« port local:port distant ») viennent-elles de ton compte ?

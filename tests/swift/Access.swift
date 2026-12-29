@@ -15,6 +15,7 @@ var tMouse: CGPoint { get { tReal ? NSEvent.mouseLocation : tSham.at } set { tSh
 var tPressed: Int { get { tReal ? NSEvent.pressedMouseButtons : tSham.held } set { tSham.held = newValue } }
 var tClicked = -1e6                                         // quand le dernier clic a eu lieu
 var tTyped = -1e6                                           // jusqu'à quand l'essai tape au clavier
+var tDock = (side: "bottom", hides: true)                   // le Dock des essais : où il est, et s'il se cache
 func tIdle(_ s: CGEventSourceStateID, eventType: CGEventType) -> Double {
     switch eventType {
     case .keyDown: return max(0, CACurrentMediaTime() - tTyped)
@@ -83,6 +84,19 @@ extension Bot {
             .first?[kCGWindowIsOnscreen as String] as? Bool ?? false
         return ["id": fixedSpace.map { String($0.tID) } ?? "", "refait": fixedSpace?.renewals ?? -1, "dedans": fixedSpace?.contains(window) ?? false,
                 "a_l_ecran": seen, "verrou_id": lockScene.map { String($0.tSpaceID) } ?? "", "verrou_refait": lockScene?.tSpaceRenewals ?? -1]
+    }
+    /// Sa fenêtre : son numéro, sa place, combien de fois elle a été refaite, si elle est à l'écran et dans son espace,
+    /// s'il y est bien (sa vue et ses bulles), combien de fenêtres de cette taille sont à l'écran, et l'écran où elle est.
+    var tWindowInfo: [String: Any] {
+        let f = window.frame, me = ProcessInfo.processInfo.processIdentifier
+        let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+        let same = list.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == me
+            && CGRect(dictionaryRepresentation: $0[kCGWindowBounds as String] as! CFDictionary)?.size == f.size }
+        let s = screen(for: CGPoint(x: f.midX, y: max(f.minY, 1))).frame
+        return ["numero": window.windowNumber, "cadre": [f.minX, f.minY, f.maxX, f.maxY].map(Double.init), "refaite": windowRenewals,
+                "a_l_ecran": same.contains { ($0[kCGWindowNumber as String] as? Int) == window.windowNumber },
+                "dedans": fixedSpace?.contains(window) ?? false, "lui": window.contentView === container && view.window === window,
+                "pareilles": same.count, "ecran": [s.minX, s.minY, s.maxX, s.maxY].map(Double.init)]
     }
     /// Tout ce que ce personnage peut dire, par moment.
     var tVoice: [String: [String]] {

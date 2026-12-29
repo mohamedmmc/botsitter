@@ -27,6 +27,8 @@ swap('Bot.swift', 'NSWorkspace.shared.accessibilityDisplayShouldReduceMotion', '
 swap('Bot.swift', 'NSEvent.mouseLocation', 'tMouse')
 swap('Bot.swift', 'NSEvent.pressedMouseButtons', 'tPressed')
 swap('Bot.swift', 'CGEventSource.secondsSinceLastEventType(', 'tIdle(')
+# Le Dock des essais (commande « dock »), pas celui de ce Mac.
+swap('Bot.swift', 'let d = UserDefaults(suiteName: "com.apple.dock")\n        return (d?.string(forKey: "orientation") ?? "bottom", d?.bool(forKey: "autohide") == true)', 'return tDock')
 # Le champ où l'on écrit sa réponse ne prend pas le clavier de celui qui teste, sauf si l'essai le demande.
 swap('CardReply.swift', '        makeKey()', f'        if {ENV}["CLAVIER"] != nil {{ makeKey() }}')
 # La fenêtre des réglages s'ouvre hors de l'écran, sans passer devant l'app de celui qui teste.

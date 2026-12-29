@@ -128,7 +128,7 @@ final class Bot: NSObject {
     /// Allow / Deny on a session's card: session, request, allowed?
     var onSessionAnswer: ((String, UUID, Bool) -> Void)?
 
-    let window: BotPanel
+    private(set) var window: BotPanel
     let view: BotView
     private let container = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
     private let speech = SpeechPill()
@@ -529,6 +529,7 @@ final class Bot: NSObject {
             d["couche_fixe_refaite"] = f.renewedAt.map { "\(f.renewals) fois, la dernière à \(Self.clock.string(from: $0)) (les écrans ont changé)" }
                 ?? "jamais (les écrans n'ont pas changé)"
         }
+        d["fenetre_refaite"] = windowRenewed.map { "\(windowRenewals) fois, la dernière à \(Self.clock.string(from: $0.at)) (\($0.why))" } ?? "jamais"
         return d
     }
 
@@ -774,9 +775,89 @@ final class Bot: NSObject {
             self.renewSpaces = nil
             self.fixedSpace?.renew()
             self.lockScene?.renewSpace()
+            self.renewWindow("les écrans ont changé")
         }
         renewSpaces = w
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.spacesRenewDelay, execute: w)
+    }
+
+    // MARK: After the Dock
+
+    /// Once the Dock has come up over his window, the screen goes on showing that window cut at the Dock's top
+    /// after the Dock has gone: often only his horns, his DEBUG badge cut too, and less of him at each pass (macOS 27,
+    /// three screens). The cut goes with the window wherever he is dragged; a screenshot still shows him whole; moving,
+    /// resizing or putting the window in front again, a new Metal layer or a new space change nothing. A new window
+    /// brings him back whole. The Dock comes up when the pointer touches its edge of the screen: once the pointer has
+    /// been far from there for a moment, no button held, he gets a new window if the Dock reached his.
+    static let dockReach: CGFloat = 150, dockGone = 1.5
+    private var dockCame: (screen: NSRect, side: String)?
+    private var dockOverHim = false
+    private var dockAwaySince: Double?
+    private(set) var windowRenewals = 0
+    private var windowRenewed: (at: Date, why: String)?
+
+    /// Where the Dock is and whether it hides: macOS's own settings for it.
+    private static var dockSettings: (side: String, hides: Bool) {
+        let d = UserDefaults(suiteName: "com.apple.dock")
+        return (d?.string(forKey: "orientation") ?? "bottom", d?.bool(forKey: "autohide") == true)
+    }
+
+    /// How far `p` is from that side of `f`.
+    private static func depth(_ p: CGPoint, _ f: NSRect, _ side: String) -> CGFloat {
+        side == "left" ? p.x - f.minX : side == "right" ? f.maxX - p.x : p.y - f.minY
+    }
+
+    /// The band along that side of `f` where the Dock comes up.
+    private static func dockBand(_ f: NSRect, _ side: String) -> NSRect {
+        switch side {
+        case "left": return NSRect(x: f.minX, y: f.minY, width: dockReach, height: f.height)
+        case "right": return NSRect(x: f.maxX - dockReach, y: f.minY, width: dockReach, height: f.height)
+        default: return NSRect(x: f.minX, y: f.minY, width: f.width, height: dockReach)
+        }
+    }
+
+    private func watchDock(_ now: Double, _ m: CGPoint, pressed: Bool) {
+        let here = ScreenGeometry.screen(at: m)?.frame
+        // At an edge of its screen with no other screen past it: the Dock's, if it hides there.
+        if let f = here, min(m.y - f.minY, m.x - f.minX, f.maxX - m.x) <= 2 {
+            let d = Self.dockSettings
+            let past = d.side == "left" ? CGPoint(x: f.minX - 1, y: m.y) : d.side == "right" ? CGPoint(x: f.maxX + 1, y: m.y) : CGPoint(x: m.x, y: f.minY - 1)
+            if d.hides, Self.depth(m, f, d.side) <= 2, ScreenGeometry.screen(at: past) == nil {
+                if dockCame?.screen != f { dockOverHim = false }
+                dockCame = (f, d.side)
+                dockAwaySince = nil
+            }
+        }
+        guard let came = dockCame else { return }
+        if window.frame.intersects(Self.dockBand(came.screen, came.side)) { dockOverHim = true }
+        let away = here != came.screen || Self.depth(m, came.screen, came.side) > Self.dockReach
+        guard away, !pressed, !isDragging, !menuUp, beam == nil else { dockAwaySince = nil; return }
+        if dockAwaySince == nil { dockAwaySince = now }
+        guard now - (dockAwaySince ?? now) >= Self.dockGone else { return }
+        let over = dockOverHim
+        dockCame = nil; dockOverHim = false; dockAwaySince = nil
+        if over { renewWindow("le Dock était passé sur lui") }
+    }
+
+    /// A new window for him, the same in every way, with his view and his bubbles moved into it; the old one goes.
+    private func renewWindow(_ why: String) {
+        guard begun else { return }
+        let old = window
+        let w = BotPanel(contentRect: old.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        w.configure()
+        w.level = old.level
+        w.alphaValue = old.alphaValue
+        w.ignoresMouseEvents = old.ignoresMouseEvents
+        old.contentView = NSView()
+        w.contentView = container
+        w.setFrame(old.frame, display: true)
+        window = w
+        if old.isVisible { w.orderFrontRegardless() }
+        fixedSpace?.remove(old)
+        updateFixedSpace()
+        old.orderOut(nil)
+        windowRenewals += 1
+        windowRenewed = (Date(), why)
     }
 
     func screensChanged() {
@@ -2927,6 +3008,7 @@ final class Bot: NSObject {
         let pressing = NSEvent.pressedMouseButtons & 1 != 0
         feelHand(now, pressing)
         if !unseen, now - viewAt > 0.3, claudeMode == .waiting || (inNotch && stack.telling) { lookInView(now) }
+        watchDock(now, m, pressed: pressing)
         updateTeam(now, m, pressed: pressing, fast: moved > 500 * max(0.008, tickGap))
         let over = opened == nil && !hiding && !filmAway && !bubbleHovered && beam == nil && leapIn == nil && spriteRect.insetBy(dx: -2, dy: -2).contains(m)
 

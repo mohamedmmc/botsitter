@@ -44,7 +44,7 @@ extension Bot {
         func r(_ f: NSRect) -> [Double] { [f.minX, f.minY, f.maxX, f.maxY].map(Double.init) }
         return ["ouverte": opened != nil, "toute": opened?.all ?? false, "choisi": opened?.chosen ?? "", "cadre": r(team.frame), "fenetre": team.window.isVisible,
                 "prend": !team.window.ignoresMouseEvents, "jauges": opened.map { $0.all ? figures($0.chosen).map { [$0.name, $0.value] } : [] } ?? [],
-                "plus": team.more.isHidden ? "" : "+\(stack.extra)",
+                "plus": team.more.isHidden ? "" : team.more.content.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.first ?? "",
                 "equipe": team.cells.mapValues { c in
                     ["perso": c.member?.hero.rawValue ?? "", "scene": c.member?.scene.rawValue ?? "", "nom": c.member?.name ?? "", "ligne": c.member?.line ?? "", "joue": c.playing,
                      "place": r(c.window?.convertToScreen(c.convert(c.bounds, to: nil)) ?? .zero),

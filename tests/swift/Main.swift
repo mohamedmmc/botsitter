@@ -200,7 +200,7 @@ func run(_ c: [String]) -> Any {
         guard let c = bot.tCell(c[1]) else { return "absent" }
         tMouse = c.window!.convertPoint(toScreen: c.convert(NSPoint(x: c.bounds.midX, y: 60), to: nil)); return "ok"
     case "teamclick":
-        if c[1] == "more" { var r = ""; let n = menuOpened { r = click(bot.tMore2, bot.tMore2.bounds) }; return "\(r), menu de \(n) lignes" }
+        if c[1] == "more" { return click(bot.tMore2, bot.tMore2.bounds) }
         guard let v = bot.tCell(c[1]) else { return "absent" }; return click(v, NSRect(x: 40, y: 40, width: 30, height: 30))
     case "teamdrag":            // pris dans l'encoche ouverte, mené jusqu'en c[2], c[3], puis lâché : le menait-on ?
         guard let v = bot.tCell(c[1]), let vw = v.window else { return "absent" }

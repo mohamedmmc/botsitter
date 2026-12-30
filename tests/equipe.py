@@ -13,6 +13,11 @@ def leave(): bip.far(); return shut()
 def chosen(i, t=2): return bool(until(lambda: T()['choisi'] == sid(i), t))
 def work(i, tool='Edit', path='cart.js'): hook(i, 'UserPromptSubmit', prompt='a'); hook(i, 'PreToolUse', tool_name=tool, tool_input=dict(file_path='/x/' + path, command='true'))
 
+def film(seconds=1):
+    until(lambda: bip('noir')[1], 5, .005); end = time.time() + seconds; r = []
+    while time.time() < end: r.append(bip('noir')); time.sleep(.01)
+    return r
+
 story('sans session'); bip('limits', 'Current session: 42% used · resets 3pm (Europe/Paris)\nCurrent week (all models): 78% used\nCurrent week (Fable): 12% used')
 bip('mouse', MID, Y0 + 300); time.sleep(.5); check('la souris ailleurs : fermée', not T()['ouverte'])
 t = knock(); check('la souris sur lui : elle s’ouvre', bool(t) and t['toute'] and t['fenetre']); check('lui seul, qui se repose', [(v['perso'], v['scene']) for v in t['equipe'].values()] == [('bip', 'rest')], t['equipe'])
@@ -47,14 +52,20 @@ check('elle seule bouge', [k for k, v in T()['equipe'].items() if v['joue']] == 
 bip('opened'); check('un clic ouvre sa session', bip('teamclick', sid(2)) == 'ok' and len(bip('opened')) == 1)
 hook(2, 'Stop'); hook(1, 'PreToolUse', tool_name='Edit', tool_input=dict(file_path='/x/b.js')); time.sleep(.5); check('rien ne change de place sous la souris', who() == W and places() == P and T()['choisi'] == sid(2))
 work(4); until(lambda: len(T()['equipe']) == 4, 4); check('une quatrième arrive', len(set(who().values())) == 4, who()); check('les trois autres gardent leur rôle', all(who()[k] == v for k, v in W.items()), who())
-work(5); work(6); check('quatre au plus, les autres comptées', bool(until(lambda: T()['plus'] == '+2', 4)) and len(T()['equipe']) == 4, T()['plus']); r = bip('teamclick', 'more'); check('« +2 » : le menu, avec toutes', r.startswith('ok, menu'), r); leave()
-hook(5, 'SessionEnd', reason='other'); hook(6, 'SessionEnd', reason='other'); until(lambda: len(bip('rows')['rangs']) == 4, 4); check('sa session terminée, son personnage s’en va', bool(knock()) and bool(until(lambda: T()['plus'] == '', 3)))
+work(5); work(6); check('quatre au plus, les autres comptées', bool(until(lambda: T()['plus'] == '+2', 4)) and len(T()['equipe']) == 4, T()['plus']); G, P = who(), places()
+t0 = bip('noir')[2]; bip('teamclick', 'more'); f = film(.8); d = f[-1][2]; seen = next((v for v in f if v[2] > t0 + 5 and v[3] > 0), None)
+check('« +2 » : le noir descend en douceur, puis le détail revient dessous', d > t0 + 100 and any(t0 + 5 < v[2] < d - 20 for v in f) and (not seen or seen[2] > d - 20), [t0, d, seen])
+check('toutes sont là, et « – » pour revenir', bool(until(lambda: len(T()['equipe']) == 6 and T()['plus'] == '–', 2)), [who(), T()['plus']]); time.sleep(.3)
+W, Q, F = who(), places(), T()['cadre']; NEW = [k for k in W if k not in G]; LOW = min(p[1] for p in P.values())
+check('les quatre premières n’ont pas bougé', all(W[k] == v for k, v in G.items()) and all(Q[k] == v for k, v in P.items()), [P, Q]); check('les deux autres dessous, dans le noir', len(NEW) == 2 and all(Q[k][3] <= LOW + 1 and inside(Q[k], F) for k in NEW), [Q, F])
+bip('teamhover', sid(NEW[0])); check('survolée : son détail, sous les deux rangs', chosen(NEW[0]) and bool(until(lambda: row(NEW[0]).get('place') and row(NEW[0])['place'][3] <= Q[NEW[0]][1] + 1 and inside(row(NEW[0])['place'], T()['cadre']), 2)), [row(NEW[0]), Q])
+bip('opened'); check('un clic ouvre la sienne aussi', bip('teamclick', sid(NEW[0])) == 'ok' and len(bip('opened')) == 1)
+bip('teamclick', 'more'); check('« – » : les quatre d’avant, « +2 »', bool(until(lambda: who() == G and T()['plus'] == '+2', 2)) and places() == P, [who(), T()['plus']])
+bip('teamclick', 'more'); until(lambda: len(T()['equipe']) == 6, 2); leave(); check('refermée : quatre points et « +2 »', bool(until(lambda: len(bip('notch')['points']) == 4 and bip('notch')['points_en_plus'] == 2, 3)) and 50 < bip('notch')['oreille_pt'] <= 66, bip('notch'))
+check('rouverte : de nouveau quatre', bool(knock()) and len(T()['equipe']) == 4 and T()['plus'] == '+2', [who(), T()['plus']]); leave()
+hook(5, 'SessionEnd', reason='other'); hook(6, 'SessionEnd', reason='other'); until(lambda: len(bip('rows')['rangs']) == 4, 4); check('quatre sessions : plus de « +2 »', bool(knock()) and bool(until(lambda: T()['plus'] == '', 3)))
 leave()
 
-def film(seconds=1):
-    until(lambda: bip('noir')[1], 5, .005); end = time.time() + seconds; r = []
-    while time.time() < end: r.append(bip('noir')); time.sleep(.01)
-    return r
 def yes(i, p): bip('hover', sid(i)); bip.ready(sid(i)); bip('click', 'allow', sid(i)); p.stdout.read(); leave()
 N = lambda: bip('notch'); dots = lambda: N()['points']
 story('fermée'); bip.far(); n = N(); seen = [e.split(' · ')[2] for e in (knock(), N()['equipe'])[1]]; leave()

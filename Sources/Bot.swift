@@ -470,6 +470,8 @@ final class Bot: NSObject {
         var slow = 1.0
         /// Him alone: asleep when it opened (he wakes up in it, then walks after your pointer), or stretching already.
         var nap = TeamMember.Nap.awake
+        /// Its "+2" clicked: all of them, in rows of four; how many rows, and since when.
+        var whole = false, rows = 1, grew = -Double.infinity
     }
     /// Him alone in the opened notch, walking after your pointer: 60 ticks a second while he does (see `tick`).
     private var teamWalks = false
@@ -558,6 +560,7 @@ final class Bot: NSObject {
         stack.onFold = { [weak self] in self?.shut = true; self?.closeTeam() }
         team.onClick = { [weak self] id in self?.teamClicked(id) }
         team.onMenu = { [weak self] in self?.openMenu() }
+        team.onMore = { [weak self] in self?.moreClicked() }
         team.onGrab = { [weak self] id, e in self?.takeOut(id, e) ?? false }
         team.onDrag = { [weak self] e in self?.mouseDragged(e) }
         team.onDrop = { [weak self] e in self?.mouseUp(e) }
@@ -1676,8 +1679,9 @@ final class Bot: NSObject {
     /// A dot for each session, in the order of the team: with one session alone, he says it himself, unless he is behind
     /// the notch.
     private func updateMarks() {
+        if opened?.whole == true { return }         // (nobody sees them, and they are the first four's)
         let scenes = cast.order.compactMap { stack.model($0).map { TeamArt.Scene($0.state) } }
-        let m = EarMarks(dots: scenes.count > (stand.who == .him ? 1 : 0) ? scenes : [], ring: limitAlerts ? limitNews.fullest : nil)
+        let m = EarMarks(dots: scenes.count > (stand.who == .him ? 1 : 0) ? scenes : [], more: stack.extra, ring: limitAlerts ? limitNews.fullest : nil)
         guard m != ear.marks else { return }
         let wide = m.width != ear.marks.width
         ear.show(m, animated: !reduceMotion)
@@ -1844,8 +1848,8 @@ final class Bot: NSObject {
     // MARK: - The notch opened
 
     /// Each tick, in the notch: it opens under your pointer, with the whole team, or by itself for a question, with the one
-    /// who asks it; and closes once you have gone. `fast`: the pointer is passing by.
-    private func updateTeam(_ now: Double, _ m: CGPoint, pressed: Bool, fast: Bool) {
+    /// who asks it; and closes once you have gone. `fast`: the pointer is passing by. `down`: it is on its way down.
+    private func updateTeam(_ now: Double, _ m: CGPoint, pressed: Bool, fast: Bool, down: Bool) {
         team.tidy(held: mouseIsDown || isDragging)
         guard inNotch, let n = notch, beam == nil, leapIn == nil, !isDragging, !unseen, !filmAway else { closeTeam(); return }
         let asks = stack.waitingIDs
@@ -1876,20 +1880,25 @@ final class Bot: NSObject {
         if inside || menuUp || stack.typing { o.inside = now }
         if now - o.inside > 0.35 {
             guard !asks.isEmpty, !o.all || mayDrop(asks, now) else { closeTeam(); return }
-            o.all = false
+            (o.all, o.whole) = (false, false)
         }
         // The one who asks, alone: the pointer on him, or beside his card, brings the others.
         o.off = inside && !o.all && !bubbleHovered && !fast && !stack.typing ? o.off ?? now : nil
         if let t = o.off, now - t > 0.3 { o.all = true; o.off = nil; ClaudeUsage.shared.refresh {} }
 
+        stack.most = o.whole ? NotchTeam.most(n) : BubbleStack.maxShown
         cast.update(stack.order, lead: wantedHero, held: inside)
+        let rows = o.all ? TeamPlan.rows(cast.order.count) : 1
+        if rows > o.rows { o.grew = now }
+        o.rows = rows
         if let c = o.chosen, !cast.order.contains(c) { o.chosen = nil }
         // A question is shown at once, unless you are reading something else.
         if let first = asks.first, !inside, !stack.typing, !asks.contains(o.chosen ?? "") { o.chosen = first }
         if o.chosen == nil { o.chosen = asks.first ?? cast.order.first { stack.inView.contains($0) && stack.model($0)?.state == .waiting } ?? cast.order.first }
         // On another one for a moment: not on your way from him to his card, across the others.
         if o.all, inside, !stack.typing, let c = team.cell(at: m), c != o.chosen, cast.order.contains(c) {
-            if o.aim?.id != c || fast { o.aim = (c, now) }
+            // (On your way down to the card, past the rows under him.)
+            if o.aim?.id != c || fast || (o.whole && down) { o.aim = (c, now) }
             if let a = o.aim, now - a.since > 0.1 { o.chosen = c; o.aim = nil }
         } else { o.aim = nil }
         opened = o
@@ -1947,7 +1956,7 @@ final class Bot: NSObject {
         let members = cast.order.isEmpty ? [TeamMember(alone: wantedHero, pixel: pixel, nap: reduceMotion ? .awake : o.nap, roams: !reduceMotion)]
             : cast.order.compactMap { id in stack.model(id).map { TeamMember($0, cast.roles[id] ?? wantedHero, pixel: pixel) } }
         let first = members.first { $0.hero == (stand.guest ?? wantedHero) && p.cells[$0.id] != nil }, b = standing ?? build
-        team.show(n, ear: earRect.width, p, members, chosen: o.chosen, extra: stack.extra, o.all ? figures(o.chosen) : [],
+        team.show(n, ear: earRect.width, p, members, chosen: o.chosen, more: moreWord, o.all ? figures(o.chosen) : [],
                   lead: first.map { ($0.id, n.feet(b, out: stand.who == .nobody ? 0 : 1), n.unit(b) / TeamArt.unit) }, slow: o.slow, animated: !reduceMotion)
         if let s = fixedSpace, !menuUp, !s.contains(team.window) { s.insert(team.window) }
         let on = team.frame.contains(mouse) && o.all ? team.cell(at: mouse) : nil
@@ -1973,6 +1982,7 @@ final class Bot: NSObject {
         knocking = nil
         guard opened != nil else { return }
         opened = nil
+        stack.most = BubbleStack.maxShown
         stack.rejoin()
         stack.isHidden = true
         bubblesUntil = 0
@@ -1984,6 +1994,17 @@ final class Bot: NSObject {
         lastMoving = CACurrentMediaTime()
         lastSig = nil
         forgetTeam()
+    }
+
+    /// What the opened notch's "+" says: how many others there are; all of them there, "–".
+    private var moreWord: String? {
+        stack.extra > 0 ? "+\(stack.extra)" : opened?.whole == true && cast.order.count > BubbleStack.maxShown ? "–" : nil
+    }
+
+    /// A click on it: all of them, in rows of four; then the first four again. More than the screen holds: the menu lists them.
+    private func moreClicked() {
+        guard let o = opened else { return }
+        if o.whole, stack.extra > 0 { openMenu() } else { opened?.whole = !o.whole }
     }
 
     /// A click on one of them opens his session; on him alone, he waves.
@@ -2025,8 +2046,8 @@ final class Bot: NSObject {
          "oreille_pt": ear.isOpen ? Int(spriteRect.width) : 0, "cote": stand.side > 0 ? "droite" : "gauche",
          "cachecache": peekaboo?.phase.rawValue ?? "", "cote_oreille": (notch?.side ?? 1) > 0 ? "droite" : "gauche", "cote_choisi": notchSide.rawValue,
          "debout": !inNotch ? "" : stand.who == .nobody ? "personne" : stand.guest?.rawValue ?? wantedHero.rawValue, "derriere": inNotch && stand.who == .nobody, "change": swap != nil || lookBesideAt < .infinity, "place_libre_pt": freeSeen.map { ["droite": Double($0.right), "gauche": $0.left.map(Double.init) ?? -1] } ?? [:],
-         "languette": tongue.saying, "anneau": ear.isOpen ? ear.marks.ring ?? 0 : 0, "points": ear.isOpen ? ear.marks.dots.map(\.rawValue) : [], "attend_une_pause": opened == nil && asked != nil, "ecran": NotchSpot.described ?? "", "pas_de_grille_pt": Double(unit), "en_route": beam != nil ? "téléportation" : leapIn != nil ? "d'un bond" : "non",
-         "ouverte": opened.map { $0.all ? "toute l'équipe" : "sur celle qui t'attend" } ?? "non", "detail": opened?.chosen ?? "",
+         "languette": tongue.saying, "anneau": ear.isOpen ? ear.marks.ring ?? 0 : 0, "points": ear.isOpen ? ear.marks.dots.map(\.rawValue) : [], "points_en_plus": ear.isOpen ? ear.marks.more : 0, "attend_une_pause": opened == nil && asked != nil, "ecran": NotchSpot.described ?? "", "pas_de_grille_pt": Double(unit), "en_route": beam != nil ? "téléportation" : leapIn != nil ? "d'un bond" : "non",
+         "ouverte": opened.map { $0.whole ? "toutes les sessions" : $0.all ? "toute l'équipe" : "sur celle qui t'attend" } ?? "non", "detail": opened?.chosen ?? "",
          "equipe": opened == nil ? [] : cast.order.map { "\($0) · \(cast.roles[$0]?.rawValue ?? "") · \(team.cells[$0]?.member?.scene.rawValue ?? "")" }]
     }
 
@@ -2938,7 +2959,7 @@ final class Bot: NSObject {
             // A question has his place: what another session has just finished says waits for it.
             if opened.map({ !$0.all }) ?? (asked != nil || tongue.isOpen) { stack.tellLater(by: min(1, tickGap)) }
             if let o = opened {                 // its card, once the black is there for it
-                let wait = now - o.since < (reduceMotion ? 0 : 0.18 * o.slow)
+                let wait = now - o.since < (reduceMotion ? 0 : 0.18 * o.slow) || now - o.grew < (reduceMotion ? 0 : 0.18)
                 if stack.isHidden, !wait, !reduceMotion, let l = stack.layer {
                     let a = CABasicAnimation(keyPath: "opacity")
                     a.fromValue = 0; a.duration = 0.12 * o.slow
@@ -2996,7 +3017,7 @@ final class Bot: NSObject {
         ticks += 1
 
         let m = NSEvent.mouseLocation
-        let moved = hypot(m.x - mouse.x, m.y - mouse.y)
+        let moved = hypot(m.x - mouse.x, m.y - mouse.y), down = mouse.y - m.y > 60 * tickGap
         if moved > 0.5 { lastMouseMove = now }
         mouse = m
         // Hiding, the bit of him that shows lets every click through to what is under it, as all of him does when he
@@ -3009,7 +3030,7 @@ final class Bot: NSObject {
         feelHand(now, pressing)
         if !unseen, now - viewAt > 0.3, claudeMode == .waiting || (inNotch && stack.telling) { lookInView(now) }
         watchDock(now, m, pressed: pressing)
-        updateTeam(now, m, pressed: pressing, fast: moved > 500 * max(0.008, tickGap))
+        updateTeam(now, m, pressed: pressing, fast: moved > 500 * max(0.008, tickGap), down: down)
         let over = opened == nil && !hiding && !filmAway && !bubbleHovered && beam == nil && leapIn == nil && spriteRect.insetBy(dx: -2, dy: -2).contains(m)
 
         // Session bubbles grow on the side with more room, and go with him even past an edge (see `placeWindow`).
@@ -3155,7 +3176,7 @@ final class Bot: NSObject {
         // (60 ticks a second from 160 points away, so the fade starts on time). A text selection, a window
         // dragged at the other end of the screen leave his loop as it was.
         let moving = act == .walk || act == .dragged || act == .dance || act == .wave || act == .stretch || act == .oops
-            || slide != nil || jumpH > 0 || (opened.map { now - $0.since < 0.3 * $0.slow } ?? false) || beam != nil || leapIn != nil || growing != nil || swap != nil || peekaboo != nil || isDragging || mouseIsDown || (pressed && pointerNear)
+            || slide != nil || jumpH > 0 || (opened.map { now - $0.since < 0.3 * $0.slow || now - $0.grew < 0.3 } ?? false) || beam != nil || leapIn != nil || growing != nil || swap != nil || peekaboo != nil || isDragging || mouseIsDown || (pressed && pointerNear)
             || abs(winAlpha - fade) > 0.01 || bodyAlpha != bodyFade
             || deskRun != nil || lookUp != lookUpTarget || feeling == .party || feeling == .dizzy || dizzyFromDrag || stack.gliding || teamWalks
         if moving { lastMoving = now }

@@ -178,7 +178,11 @@ final class FixedSpace {
     private typealias SpacesOfWindows = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
 
     private let connection: Int32
-    private let id: UInt64
+    private var id: UInt64
+    private let level: Int32
+    private let create: Create
+    private let setLevel: SetLevel
+    private let show: Spaces
     private let addWindows: WindowsSpaces
     private let removeWindows: WindowsSpaces
     private let hide: Spaces
@@ -187,6 +191,9 @@ final class FixedSpace {
     private var members = Set<Int>()
     /// How many times a window had to be taken out of the desktops' spaces again (for `GET /state`).
     private(set) var desktopExits = 0
+    /// How many times it was made again after the screens changed (see `renew`), and when last (for `GET /state`).
+    private(set) var renewals = 0
+    private(set) var renewedAt: Date?
 
     /// `level` orders it among spaces, before the windows' own levels: the desktops are at 0, so anything
     /// above puts Bip over every window (a space of the same level keeps him under its higher windows).
@@ -197,21 +204,49 @@ final class FixedSpace {
               let a = f("CGSAddWindowsToSpaces"), let r = f("CGSRemoveWindowsFromSpaces"),
               let sh = f("CGSShowSpaces"), let hi = f("CGSHideSpaces"), let d = f("CGSSpaceDestroy") else { return nil }
         connection = unsafeBitCast(c, to: MainConnection.self)()
+        create = unsafeBitCast(cr, to: Create.self)
+        setLevel = unsafeBitCast(sl, to: SetLevel.self)
+        show = unsafeBitCast(sh, to: Spaces.self)
+        self.level = level
         // Flag 1: a plain space (other values make Finder draw desktop icons in it).
-        id = unsafeBitCast(cr, to: Create.self)(connection, 1, nil)
+        id = create(connection, 1, nil)
         guard id != 0 else { return nil }
         addWindows = unsafeBitCast(a, to: WindowsSpaces.self)
         removeWindows = unsafeBitCast(r, to: WindowsSpaces.self)
         hide = unsafeBitCast(hi, to: Spaces.self)
         destroy = unsafeBitCast(d, to: Destroy.self)
         spacesOf = f("CGSCopySpacesForWindows").map { unsafeBitCast($0, to: SpacesOfWindows.self) }
-        unsafeBitCast(sl, to: SetLevel.self)(connection, id, level)
-        unsafeBitCast(sh, to: Spaces.self)(connection, [NSNumber(value: id)] as CFArray)
+        setLevel(connection, id, level)
+        show(connection, [NSNumber(value: id)] as CFArray)
     }
 
     deinit {
         hide(connection, [NSNumber(value: id)] as CFArray)
         destroy(connection, id)
+    }
+
+    /// The screens changed (a cable swapped, a USB display adapter plugged in or out): macOS builds its spaces again,
+    /// and this one, made before, could be left on no screen at all. Its windows were then drawn nowhere until Botsitter
+    /// started again: Bip gone after a cable was swapped, only the top of his head left on a screen behind a USB adapter.
+    /// A new space, made now, takes over the windows: they join it before they leave the old one, never without a space.
+    func renew() {
+        let new = create(connection, 1, nil)
+        guard new != 0 else { return }
+        setLevel(connection, new, level)
+        show(connection, [NSNumber(value: new)] as CFArray)
+        // Only the windows still there (a teleport's window, say, is gone since).
+        members.formIntersection(NSApp.windows.map(\.windowNumber))
+        let wins = members.map { NSNumber(value: $0) } as CFArray
+        if !members.isEmpty {
+            addWindows(connection, wins, [NSNumber(value: new)] as CFArray)
+            removeWindows(connection, wins, [NSNumber(value: id)] as CFArray)
+        }
+        hide(connection, [NSNumber(value: id)] as CFArray)
+        destroy(connection, id)
+        id = new
+        renewals += 1
+        renewedAt = Date()
+        for n in members { leaveDesktops(n) }
     }
 
     func contains(_ w: NSWindow) -> Bool { members.contains(w.windowNumber) }
@@ -226,9 +261,11 @@ final class FixedSpace {
     /// of them whenever it leaves this space (while Bip's menu is open, say), and stays there once back.
     /// There it is drawn with the desktop: Mission Control closing over a full-screen app shrank it into the
     /// app's thumbnail, under the Dock's overlay. One lookup; a removal only when needed.
-    func leaveDesktops(_ w: NSWindow) {
-        guard let spacesOf, members.contains(w.windowNumber) else { return }
-        let win = [NSNumber(value: w.windowNumber)] as CFArray
+    func leaveDesktops(_ w: NSWindow) { leaveDesktops(w.windowNumber) }
+
+    private func leaveDesktops(_ number: Int) {
+        guard let spacesOf, members.contains(number) else { return }
+        let win = [NSNumber(value: number)] as CFArray
         // Mask 7: the current space, the others, the user's (the desktops and full-screen apps).
         let desktops = (spacesOf(connection, 7, win)?.takeRetainedValue() as? [NSNumber] ?? [])
             .filter { $0.uint64Value != id }

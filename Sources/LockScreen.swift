@@ -136,6 +136,9 @@ final class LockScene {
         missed = false
     }
 
+    /// The screens changed: its space made again, like Bip's own (see `FixedSpace.renew`).
+    func renewSpace() { space.renew() }
+
     /// In the space above the lock screen, and in no other.
     private func join(_ w: NSWindow) {
         w.orderFrontRegardless()

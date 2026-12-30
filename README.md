@@ -124,6 +124,8 @@ On a Mac with a notch, he can also live in there, tiny: choose **Notch** in the 
 
 One dot per session, as soon as you have two: 🟠 working, 🔴 waiting for you, 🟢 done, 🟡 something went wrong.
 
+More than four? "+2" counts the others. Open the notch and click it: they're all there.
+
 A small red ring above them? You're close to a limit of your Claude plan. Bip tells you which one at 90%, and when it starts over.
 </details>
 

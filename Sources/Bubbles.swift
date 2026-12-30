@@ -1197,6 +1197,8 @@ struct ColumnOrder {
     private var entries: [String: (rank: Int, turn: Int)] = [:]
     private var turns = 0
     private(set) var shown: [String] = []
+    /// Those there is no room for, in the same order.
+    private(set) var rest: [String] = []
 
     private static func rank(_ s: BubbleModel.State) -> Int {
         switch s {
@@ -1241,6 +1243,7 @@ struct ColumnOrder {
         }
         for id in all where list.count < limit && !list.contains(id) { list.append(id) }
         shown = all.filter(Set(list.prefix(limit)).contains)
+        rest = all.filter { !shown.contains($0) }
         return shown
     }
 }
@@ -1333,6 +1336,9 @@ final class BubbleStack: NSView {
     private(set) var solo: String?
     /// How many there is no room for.
     private(set) var extra = 0
+    /// How many may be there: its "+" clicked, the others come after those it had room for, which stay.
+    var most = maxShown { didSet { if most != oldValue { update(told) } } }
+    private var told: [BubbleModel] = []
     /// "–" on its card.
     var onFold: (() -> Void)?
 
@@ -1426,9 +1432,11 @@ final class BubbleStack: NSView {
     /// Bubbles come and go at once: a fade made the window server render the glass again at each of its frames.
     func update(_ models: [BubbleModel]) {
         Self.shown = self
+        told = models
         let now = Date()
         let busy = bubbles.filter { $0.key == hoveredRow || ($0.value.announceUntil.map { $0 > now } ?? false) }
-        let ids = ranks.update(models, max: Self.maxShown, busy: Set(busy.keys))
+        var ids = ranks.update(models, max: Self.maxShown, busy: Set(busy.keys))
+        ids += ranks.rest.prefix(max(0, most - ids.count))
         for (id, b) in bubbles where !ids.contains(id) {
             bubbles[id] = nil
             b.removeFromSuperview()

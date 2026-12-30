@@ -13,25 +13,28 @@ struct Cast {
         roles = roles.filter { ids.contains($0.key) }
         if !held, let first = order.first, !roles.values.contains(lead) { roles[first] = lead }
         for id in order where roles[id] == nil {
-            let taken = Set(roles.values)
-            roles[id] = ([lead] + Hero.allCases).first { !taken.contains($0) } ?? lead
+            // A free one; more sessions than characters: one of those seen the least.
+            func seen(_ h: Hero) -> Int { roles.values.filter { $0 == h }.count }
+            roles[id] = ([lead] + Hero.allCases).min { seen($0) < seen($1) } ?? lead
         }
     }
 }
 
 /// What the opened notch shows, and where, from the top left of its black.
 struct TeamPlan: Equatable {
-    static let cell = NSSize(width: 112, height: 118), pad: CGFloat = 14, gap: CGFloat = 6
-    /// As wide as four of them, however many they are: nothing moves as sessions come and go.
-    static let width = 4 * cell.width + 2 * pad, small = cell.width + SessionBubble.cardWidth + 2 * pad
+    static let cell = NSSize(width: 112, height: 118), pad: CGFloat = 14, gap: CGFloat = 6, row = 4
+    /// As wide as four of them, however many they are: nothing moves as sessions come and go. All of them: rows of four.
+    static let width = CGFloat(row) * cell.width + 2 * pad, small = cell.width + SessionBubble.cardWidth + 2 * pad
     /// Him alone: how high his place is, his name over the floor he walks on.
     static let floor: CGFloat = 136
 
-    var size = NSSize.zero
+    var size = NSSize.zero, rows = 1
     var cells: [String: NSRect] = [:]
     /// The top left corner of the card, and the room for the gauges.
     var card: CGPoint?
     var gauges = NSRect.zero
+
+    static func rows(_ n: Int) -> Int { max(1, (n + row - 1) / row) }
 
     /// `strip`: how high the notch is. `all`: the whole team, its one's detail under it; or only the one who waits for
     /// you, his card beside him.
@@ -51,8 +54,12 @@ struct TeamPlan: Equatable {
             size = NSSize(width: Self.small, height: max(top + 4 + c.height, strip + 4 + (card ?? 0)) + 10)
             return
         }
-        let w = Self.width, x = (w - CGFloat(ids.count) * c.width) / 2, low = top + c.height + Self.gap
-        for (i, id) in ids.enumerated() { cells[id] = NSRect(origin: CGPoint(x: x + CGFloat(i) * c.width, y: top), size: c) }
+        rows = Self.rows(ids.count)
+        let w = Self.width, low = top + CGFloat(rows) * c.height + Self.gap
+        for (i, id) in ids.enumerated() {
+            let r = i / Self.row, x = (w - CGFloat(min(Self.row, ids.count - r * Self.row)) * c.width) / 2
+            cells[id] = NSRect(origin: CGPoint(x: x + CGFloat(i % Self.row) * c.width, y: top + CGFloat(r) * c.height), size: c)
+        }
         let wide = TeamGauge.width(n)
         if let card {
             self.card = CGPoint(x: n > 0 ? pad : ((w - SessionBubble.cardWidth) / 2).rounded(), y: low)
@@ -535,7 +542,7 @@ final class NotchTeam {
     private var gauges: [TeamGauge] = []
     let more = MorePill(plain: true)
     /// A click on one of them, his menu, and him taken by the hand.
-    var onClick: ((String) -> Void)?, onMenu: (() -> Void)?
+    var onClick: ((String) -> Void)?, onMenu: (() -> Void)?, onMore: (() -> Void)?
     var onGrab: ((String, NSEvent) -> Bool)?, onDrag: ((NSEvent) -> Void)?, onDrop: ((NSEvent) -> Void)?
 
     private final class Board: NSView {
@@ -560,9 +567,16 @@ final class NotchTeam {
         root.addSubview(board)
         more.flat = true
         more.isHidden = true
-        more.onClick = { [weak self] in self?.onMenu?() }
+        more.onClick = { [weak self] in self?.onMore?() }
         board.addSubview(more)
     }
+
+    /// How far down it may come.
+    private static func room(_ s: NotchSpot) -> CGFloat {
+        (NSScreen.screens.first { $0.frame.intersects(s.notch) }?.frame.height ?? 900) - 80
+    }
+    /// How many of them that makes, with a card under them.
+    static func most(_ s: NotchSpot) -> Int { max(2, Int((room(s) - s.notch.height - 300) / TeamPlan.cell.height)) * TeamPlan.row }
 
     /// The black, on the screen.
     var frame: NSRect {
@@ -577,20 +591,20 @@ final class NotchTeam {
     }
 
     /// Opens, or shows something else. `lead`: the one who comes from beside the notch, where his feet are and how big he is.
-    /// `slow`: how many times longer it takes to open.
-    func show(_ s: NotchSpot, ear width: CGFloat, _ p: TeamPlan, _ members: [TeamMember], chosen: String?, extra: Int, _ figures: [TeamGauge.Figure],
+    /// `slow`: how many times longer it takes to open. `more`: what its "+2" says, if there is one.
+    func show(_ s: NotchSpot, ear width: CGFloat, _ p: TeamPlan, _ members: [TeamMember], chosen: String?, more word: String?, _ figures: [TeamGauge.Figure],
               lead: (id: String, feet: CGPoint, scale: CGFloat)?, slow: Double, animated: Bool) {
         let opening = !isOpen, was = plan
-        if opening {
-            let h = min(680, s.notch.maxY - 80)
+        // As high as it takes for one row of them and a card; higher for all of them.
+        let h = min(max(680, (p.size.height / 40).rounded(.up) * 40 + 40), Self.room(s))
+        if opening || window.frame.height < h {
             let f = NSRect(x: (s.notch.midX - TeamPlan.width / 2 - 30).rounded(), y: s.notch.maxY - h, width: TeamPlan.width + 60, height: h)
-            if window.frame != f { window.setFrame(f, display: false) }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
+            if window.frame != f { window.setFrame(f, display: false) }
             board.frame = root.bounds
             for l in [shape, mask] { l.position = CGPoint(x: s.notch.midX - f.minX, y: f.height) }
-            board.layer?.removeAllAnimations()
-            board.alphaValue = 1
+            if opening { board.layer?.removeAllAnimations(); board.alphaValue = 1 }
             CATransaction.commit()
         }
         (spot, ear, plan, isOpen) = (s, width, p, true)
@@ -620,9 +634,9 @@ final class NotchTeam {
             }
         }
         let small = p.size.width < TeamPlan.width
-        GlassPill.show(more, extra > 0 && !small)
-        if extra > 0 {
-            more.setText("+\(extra)")
+        GlassPill.show(more, word != nil && !small)
+        if let word {
+            more.setText(word)
             let w = min(38, more.beadWidth + 8)
             more.frame = NSRect(x: x0 + p.size.width - TeamPlan.pad - w, y: ((s.notch.height - 22) / 2).rounded(), width: w, height: 22)
             more.setRadius(11)
@@ -637,9 +651,10 @@ final class NotchTeam {
             window.orderFrontRegardless()
             go(from: path(beside: s, width), path(p.size), animated ? .spring(slow) : .none)
         } else if let was, was.size != p.size {
-            // Higher, at once: the card it makes room for is already there. Lower, or as wide as the team, softly.
-            let higher = p.size.height > was.size.height && p.size.width == was.size.width
-            go(from: shape.presentation()?.path, path(p.size), !animated || higher ? .none : p.size.width > was.size.width ? .spring(1) : .soft)
+            // Higher, at once: the card it makes room for is already there. Lower, softly. As wide as the team, or another row
+            // of them: as it opens.
+            let more = p.size.width > was.size.width || p.rows > was.rows, higher = p.size.height > was.size.height && p.size.width == was.size.width
+            go(from: shape.presentation()?.path, path(p.size), !animated ? .none : more ? .spring(1) : higher ? .none : .soft)
         }
     }
 

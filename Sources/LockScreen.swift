@@ -25,6 +25,8 @@ struct LockNews: Equatable {
         let all: [(Int, TeamArt.Scene)] = [(waiting, .wait), (failed, .error), (working, .work), (done, .done)]
         return Array(all.flatMap { Array(repeating: $0.1, count: $0.0) }.prefix(4))
     }
+    /// And how many others.
+    var more: Int { waiting + failed + working + done - dots.count }
     /// Something to come back for, not only work going on.
     var calls: Bool { waiting + failed + done > 0 }
 }
@@ -150,7 +152,7 @@ final class LockScene {
     private func count() {
         stage?.say(news.parts)
         guard case .notch(let n)? = place, let b = stage?.build else { return }
-        let m = EarMarks(dots: news.dots)
+        let m = EarMarks(dots: news.dots, more: news.more)
         ear.show(m, animated: isShown && !still)
         ear.open(n, n.ear(b, marks: m.width).width, animated: isShown && !still)
         join(ear.window)

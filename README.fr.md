@@ -124,6 +124,8 @@ Sur un Mac à encoche, il peut aussi habiter dedans, tout petit : choisis **Enco
 
 Un point par session, dès que tu en as deux : 🟠 elle travaille, 🔴 elle t'attend, 🟢 elle a fini, 🟡 elle a eu un souci.
 
+Plus de quatre ? « +2 » compte les autres. Ouvre l'encoche et clique dessus : elles sont toutes là.
+
 Un petit anneau rouge au-dessus ? Tu approches d'une limite de ton forfait Claude. Bip te dit laquelle à 90 %, et quand ça reprend.
 </details>
 

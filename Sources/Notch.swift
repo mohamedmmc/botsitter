@@ -63,20 +63,30 @@ struct NotchSpot: Equatable {
 /// What his ear says of your sessions while the notch is closed: a still dot for each, past him, its color what it is doing.
 struct EarMarks: Equatable {
     var dots: [TeamArt.Scene] = []
+    /// How many others there are: "+2", under them; beside them when the ring has taken that place.
+    var more = 0
     /// The fullest limit of your plan, from 90 % until it starts over: a ring, over them.
     var ring: Int?
-    private static let dot: CGFloat = 5, gap: CGFloat = 2, round: CGFloat = 10
-    private var columns: Int { ring != nil && dots.count > 2 ? 2 : 1 }
+    private static let dot: CGFloat = 5, gap: CGFloat = 2, round: CGFloat = 10, line: CGFloat = 9
+    static let font = NSFont.systemFont(ofSize: 9, weight: .bold)
+    var word: String { more > 0 ? "+\(more)" : "" }
+    private var worded: CGFloat { more > 0 ? ceil((word as NSString).size(withAttributes: [.font: Self.font]).width) : 0 }
+    private var columns: Int { (ring != nil || more > 0) && dots.count > 2 ? 2 : 1 }
     private var dotted: CGFloat { dots.isEmpty ? 0 : CGFloat(columns) * (Self.dot + Self.gap) - Self.gap }
-    var width: CGFloat { max(dotted, ring == nil ? 0 : Self.round) }
+    /// The dots and the ring; then all of it.
+    private var column: CGFloat { max(dotted, ring == nil ? 0 : Self.round) }
+    var width: CGFloat { more == 0 ? column : ring == nil ? max(column, worded) : column + 3 + worded }
 
-    /// Each dot, then the ring, in a column `height` high, from its top left.
-    func places(_ height: CGFloat) -> (dots: [NSRect], ring: NSRect) {
+    /// Each dot, the ring, then "+2", in a column `height` high, from its top left.
+    func places(_ height: CGFloat) -> (dots: [NSRect], ring: NSRect, more: NSRect) {
         let d = Self.dot, step = d + Self.gap, rows = (dots.count + columns - 1) / columns
         let under = dots.isEmpty ? 0 : CGFloat(rows) * step - Self.gap, over = ring == nil ? 0 : Self.round + (dots.isEmpty ? 0 : 3)
-        let top = ((height - over - under) / 2).rounded(), left = (width - dotted) / 2
+        let below = more > 0 && ring == nil ? Self.gap + Self.line : 0, across = ring == nil ? width : column
+        let top = ((height - over - under - below) / 2).rounded(), left = (across - dotted) / 2
         return (dots.indices.map { NSRect(x: left + CGFloat($0 % columns) * step, y: top + over + CGFloat($0 / columns) * step, width: d, height: d) },
-                NSRect(x: (width - Self.round) / 2, y: top, width: Self.round, height: Self.round))
+                NSRect(x: (across - Self.round) / 2, y: top, width: Self.round, height: Self.round),
+                ring == nil ? NSRect(x: 0, y: top + under + Self.gap, width: width, height: Self.line)
+                    : NSRect(x: column + 3, y: ((height - Self.line) / 2).rounded(), width: worded, height: Self.line))
     }
 }
 
@@ -86,7 +96,7 @@ final class NotchEar {
     static let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
 
     let window = BotPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 40), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    private let shape = CAShapeLayer(), column = CALayer(), ring = LimitRing()
+    private let shape = CAShapeLayer(), column = CALayer(), ring = LimitRing(), more = CATextLayer()
     private var dots: [CALayer] = []
     private(set) var isOpen = false
     private(set) var marks = EarMarks()
@@ -104,6 +114,13 @@ final class NotchEar {
         root.addSublayer(column)
         ring.isHidden = true
         column.addSublayer(ring)
+        more.font = EarMarks.font
+        more.fontSize = EarMarks.font.pointSize
+        more.foregroundColor = CGColor(gray: 1, alpha: 0.85)
+        more.alignmentMode = .center
+        more.contentsScale = 2
+        more.isHidden = true
+        column.addSublayer(more)
         window.contentView = v
     }
 
@@ -147,6 +164,11 @@ final class NotchEar {
         }
         ring.isHidden = marks.ring == nil
         if let n = marks.ring { ring.show(n, in: up(p.ring), width: 2.5) }
+        more.isHidden = marks.more == 0
+        if marks.more > 0 {
+            more.string = marks.word
+            more.frame = up(p.more).insetBy(dx: -2, dy: -1)          // (a line of that size is 11 high)
+        }
     }
 
     /// Opens beside that notch, `width` wide, like something soft; at once without `animated`. At another side, or another

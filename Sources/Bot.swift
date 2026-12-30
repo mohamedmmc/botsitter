@@ -3087,15 +3087,9 @@ final class Bot: NSObject {
                 self?.followLock()
             }
         }
-        for (name, on) in [("didstart", true), ("willstop", false), ("didstop", false)] {
-            dist.addObserver(forName: Notification.Name("com.apple.screensaver." + name), object: nil, queue: .main) { [weak self] _ in
-                self?.setScreenSaver(on)
-            }
-        }
-        for (name, on) in [("Shown", true), ("Hidden", false)] {
-            dist.addObserver(forName: Notification.Name("com.apple.screenLockUIIs" + name), object: nil, queue: .main) { [weak self] _ in
-                self?.setLockUp(on)
-            }
+        // The clock and the password field come up: someone is back in front of the Mac.
+        dist.addObserver(forName: Notification.Name("com.apple.screenLockUIIsShown"), object: nil, queue: .main) { [weak self] _ in
+            self?.lockScene?.someoneIsBack()
         }
         // Launched while the screen is locked (at login, say).
         if let d = CGSessionCopyCurrentDictionary() as? [String: Any], (d["CGSSessionScreenIsLocked"] as? Bool) == true {
@@ -3108,12 +3102,6 @@ final class Bot: NSObject {
 
     private static let lockedWhy = "écran verrouillé"
     private var lockScene: LockScene?
-    /// The screen saver runs. Once it has locked the screen, macOS says it is over only when the password is in: the
-    /// clock and the password field come up over it long before that (`lockUp`).
-    private var screenSaver = false
-    /// The clock and the password field are on the screen.
-    private var lockUp = false
-    private var lockDown: DispatchWorkItem?
     /// Him and how many sessions, while the screen is locked (off until you ask: others see that screen).
     var onLockScreen = UserDefaults.standard.bool(forKey: "lockScreen") {
         didSet {
@@ -3129,32 +3117,12 @@ final class Bot: NSObject {
         }
     }
 
-    /// It mostly ends because the screen is being unlocked: he does not show up for the tenth of a second left.
-    private func setScreenSaver(_ on: Bool) {
-        screenSaver = on
-        guard !on else { lockUp = false; followLock(); return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.followLock() }
-    }
-
-    /// The clock and the password field also go away as the screen is unlocked, a moment before macOS says so: he waits
-    /// to know which it is, not to blink on the way out.
-    private func setLockUp(_ on: Bool) {
-        lockDown?.cancel()
-        lockDown = nil
-        guard !on else { lockUp = true; followLock(); return }
-        let w = DispatchWorkItem { [weak self] in
-            self?.lockUp = false
-            self?.followLock()
-        }
-        lockDown = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
-    }
-
+    /// The screen saver may well be running: he stands over it, as over the clock.
     private func followLock() {
         guard onLockScreen, unseenWhy.contains(Self.lockedWhy) else { lockScene?.end(); return }
         if lockScene == nil { lockScene = LockScene() }
-        // The screen saver has the screen to itself, displays asleep, another user.
-        guard !screenSaver || lockUp, unseenWhy == [Self.lockedWhy] else { lockScene?.pause(lastSessions); return }
+        // Displays asleep, another user.
+        guard unseenWhy == [Self.lockedWhy] else { lockScene?.pause(lastSessions); return }
         let place: LockPlace
         if livesInNotch || lockInNotch, var n = notch {
             n.side = peekaboo?.home ?? (notchSide == .auto ? n.side : notchSide == .left ? -1 : 1)
@@ -3168,7 +3136,7 @@ final class Bot: NSObject {
 
     /// For `GET /state`.
     var lockState: [String: Any] {
-        ["option": onLockScreen, "economiseur": screenSaver, "heure_affichee": lockUp].merging(lockScene?.state ?? ["a_l_ecran": false]) { a, _ in a }
+        ["option": onLockScreen].merging(lockScene?.state ?? ["a_l_ecran": false]) { a, _ in a }
     }
 
     private func setUnseen(_ why: String, _ on: Bool) {

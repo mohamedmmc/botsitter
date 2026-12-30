@@ -305,6 +305,11 @@ final class ClaudeSession {
     /// Waiting for you when Bip restarted (see `SessionStore`): the calls it waited on may have been dealt with
     /// meanwhile, so Claude's next step of its own (a call announced, a request) ends the wait.
     var restoredWait = false
+    /// Not a Claude Code session: Claude Duet, read from its window (`DuetWatch`).
+    var duet = false
+    var duetChat = ""
+    var duetCard: DuetWatch.Card?
+    var duetAsk = UUID()     // one per card shown: a click on an old one answers nothing
 
     init(id: String, project: String) {
         self.id = id
@@ -703,11 +708,58 @@ final class ClaudeLink {
 
     init(bot: Bot) { self.bot = bot }
 
+    let duetWatch = DuetWatch()
+    private static let duetID = "claude-duet"
+    /// The Claude Code sessions: what is counted as such (Duet's is not one).
+    var claudeSessions: [ClaudeSession] { sessions.values.filter { !$0.duet } }
+
+    /// What Duet's window shows, as the one session it is here.
+    private func duet(_ r: DuetWatch.Reading?) {
+        let old = sessions[Self.duetID], now = Date()
+        guard let r, r.working || r.waiting else {
+            guard let s = old else { return }
+            if s.state == .done || s.state == .idle { return }      // its ✓ stays, window or not
+            if let r, s.state == .working, r.chat == s.duetChat {
+                // Its Stop button went, nothing asks: it has finished.
+                s.state = .done
+                (s.doneAt, s.lastEvent, s.seenFrom, s.noticedAt) = (now, now, nil, nil)
+                bot.claudeFinished(others: overall, worked: now.timeIntervalSince(s.workStart), background: false, allDone: false)
+            } else {
+                sessions[Self.duetID] = nil     // window closed, another chat on screen: nothing to claim
+            }
+            bot.claudeMode = overall
+            changed()
+            return
+        }
+        let s = old ?? ClaudeSession(id: Self.duetID, project: "Claude Duet")
+        sessions[Self.duetID] = s
+        (s.duet, s.appBundleID, s.lastEvent, s.duetChat) = (true, DuetWatch.app, now, r.chat)
+        let state: ClaudeSession.State = r.waiting ? .waiting : .working
+        let task = r.waiting ? r.task : nil
+        let card = r.waiting ? r.card : nil
+        guard old == nil || s.state != state || s.question != task || s.duetCard != card else { return }
+        if s.duetCard != card { (s.duetCard, s.duetAsk) = (card, UUID()) }
+        if state == .working, s.state != .working { s.workStart = now }
+        s.state = state
+        s.question = task
+        s.doing { txt.thinking }
+        bot.claudeMode = overall
+        changed()
+    }
+
+    /// You stopped watching Duet: nothing of it stays, not even its ✓.
+    func forgetDuet() {
+        guard sessions.removeValue(forKey: Self.duetID) != nil else { return }
+        bot.claudeMode = overall
+        changed()
+    }
+
     /// Claude Code talked to him in the last half hour (even through a hook set outside ~/.claude/settings.json).
     var isAlive: Bool { lastEventAt.map { Date().timeIntervalSince($0) < 30 * 60 } ?? false }
 
     func start() {
         server.onEvent = { [weak self] e in self?.handle(e) }
+        duetWatch.onReading = { [weak self] r in self?.duet(r) }
         server.onAsk = { [weak self] a in self?.received(a) }
         server.onAskGone = { [weak self] a in self?.askGone(a) }
         server.onTTY = { [weak self] id, tty in
@@ -811,7 +863,7 @@ final class ClaudeLink {
     /// What a Bip started again after a crash must not have wrong: which sessions there are, their state, what
     /// they wait for, their name, an end you haven't seen.
     private var saveKey: String {
-        sessions.values.sorted { $0.id < $1.id }.map { s in
+        claudeSessions.sorted { $0.id < $1.id }.map { s in
             ["\(s.id)", "\(s.state)", s.title ?? "", s.tty ?? "", "\(s.pid ?? 0)", "\(s.asks.count)", "\(s.awaited.count)", "\(s.inputWait.map { "\($0)" } ?? "")",
              "\(s.failure != nil)", "\(s.seenFrom != nil)", "\(s.compactingSince != nil)", "\(s.onTasks)"].joined(separator: "|")
         }.joined(separator: "\n")
@@ -834,7 +886,7 @@ final class ClaudeLink {
         saveTimer?.invalidate()
         saveTimer = nil
         savedKey = saveKey
-        let records = sessions.values.map(SessionStore.record)      // cheap: the encoding is done on `saver`
+        let records = claudeSessions.map(SessionStore.record)      // cheap: the encoding is done on `saver`
         let work = { [weak self] in
             guard let self, let data = SessionStore.data(records), data != self.saved else { return }
             if self.saved == nil, records.isEmpty { return }        // no file, nothing to keep: none is made
@@ -1374,20 +1426,25 @@ final class ClaudeLink {
                     : s.state == .working || s.compactingSince != nil ? .working
                     : s.state == .done ? .done : .error
                 let ask = s.state == .waiting ? s.asks.first : nil
+                let card = s.duet && s.state == .waiting ? s.duetCard : nil      // Duet's own question, with its answers
                 // Nothing to answer on the card: the call Claude waits on, which the card names (its plan, its
                 // questions, a request the hook gave up on). Not while it waits elsewhere (an MCP form…).
                 let held = s.state == .waiting && ask == nil && s.inputWait == nil ? s.awaited.last : nil
                 let tool = ask?.event.toolName ?? held?.tool
                 let input = ask?.event.toolInput ?? held?.input ?? [:]
                 let texts = ask?.texts ?? held?.texts ?? CardTexts()
-                let questions = ask == nil || tool != "AskUserQuestion" ? [] : texts("questions") { Self.questions(tool: tool, input: input) ?? [] }
+                var questions = ask == nil || tool != "AskUserQuestion" ? [] : texts("questions") { Self.questions(tool: tool, input: input) ?? [] }
+                if let card {
+                    questions = [CardQuestion(text: card.question, options: card.options, notes: card.options.map { _ in "" }, several: false)]
+                }
                 return BubbleModel(id: s.id, title: n.title, subtitle: n.subtitle, state: state, line: Self.line(s),
-                                   since: s.compactingSince ?? s.workStart, ask: ask?.id,
+                                   since: s.compactingSince ?? s.workStart, ask: ask?.id ?? card.map { _ in s.duetAsk },
                                    questions: questions,
                                    detail: tool == nil ? nil : texts("détail") { Self.fullText(tool: tool, input: input, buttons: ask != nil) },
                                    detailIsCode: tool.map { $0 != "ExitPlanMode" && $0 != "AskUserQuestion" } ?? false,
                                    agents: s.state == .working && !s.onTasks ? s.agents.count : 0,
-                                   always: ask?.always.flatMap { o in texts("bouton") { SessionBubble.alwaysTitle(o) } })
+                                   always: ask?.always.flatMap { o in texts("bouton") { SessionBubble.alwaysTitle(o) } },
+                                   duet: s.duet)
             }
     }
 
@@ -1543,9 +1600,20 @@ final class ClaudeLink {
     /// Your answers to Claude's questions, all of them at once. The questions and their options are read again from the
     /// request itself.
     func reply(sessionID: String, ask id: UUID, _ replies: [CardReply]) {
+        if let s = sessions[sessionID], s.duet { return reply(duet: s, ask: id, replies) }
         guard let s = sessions[sessionID], let a = s.asks.first(where: { $0.id == id }),
               let qs = Self.questions(tool: a.event.toolName, input: a.event.toolInput), let answers = Self.answers(to: qs, replies) else { return }
         settle(s, a) { a.answer(answers) }
+    }
+
+    /// Your pick on Duet's card: that button, pressed in Duet. Not pressed (the card changed or left): the buttons come back.
+    private func reply(duet s: ClaudeSession, ask id: UUID, _ replies: [CardReply]) {
+        guard s.duetAsk == id, let card = s.duetCard, let i = replies.first?.picked.first, card.options.indices.contains(i) else { return }
+        duetWatch.press(card.options[i], of: card) { [weak self, weak s] pressed in
+            guard !pressed, let self, let s, s.duetAsk == id else { return }
+            s.duetAsk = UUID()
+            self.changed()
+        }
     }
 
     /// What Claude is told, per question; nil (nothing is sent) unless each one has its answer: one option or your own
@@ -2305,6 +2373,7 @@ final class ClaudeLink {
     /// Only looked at while a session waits for you or tells you something.
     private func inView(_ s: ClaudeSession) -> InView {
         guard let app = s.appBundleID, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == app else { return .no }
+        if s.duet { return .yes }
         let there = sessions.values.filter { $0.appBundleID == app }
         return InView.of(s.title, app: app, last: Self.isLastWritten(s, among: there), alone: !there.contains { $0 !== s && $0.title == s.title })
     }

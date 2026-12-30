@@ -6,6 +6,8 @@ extension AppDelegate {
     var tBot: Bot { bot }
     var tLink: ClaudeLink { link }
     func tMenu() -> NSMenu { let m = NSMenu(); populate(m); return m }
+    /// La fenêtre de Claude Duet, comme le veilleur la lirait (rien : fermée).
+    func tDuet(_ window: DuetWatch.Node?) { link.duetWatch.feed(window) }
 }
 
 //// Bot.swift
@@ -158,7 +160,7 @@ extension SessionBubble {
         return (b, b.bounds)
     }
     var tInfo: [String: Any] {
-        ["mode": "\(mode)", "titre": titleField.stringValue, "corps": bodyField.stringValue,
+        ["mode": "\(mode)", "vague": spinner.wave && !spinner.isHidden, "anneau": (content.layer?.borderWidth ?? 0) > 0, "titre": titleField.stringValue, "corps": bodyField.stringValue,
          "allow": allowButton.isHidden ? "" : allowButton.title, "allow_on": allowButton.isEnabled && !allowButton.isHidden,
          "always": alwaysButton.isHidden ? "" : alwaysButton.title, "options": optionButtons.filter { !$0.isHidden }.map(\.title),
          "options_on": optionButtons.contains { !$0.isHidden && $0.isEnabled }, "prises": form.map { $0.replies[$0.step].picked.sorted() } ?? [],

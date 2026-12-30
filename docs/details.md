@@ -69,6 +69,15 @@ La version longue, pour les curieux. Pour l'installer et le découvrir, c'est [p
   - Ils n'existent qu'en 3D : avec eux, la ligne Style est grisée, et Bip retrouve le sien en revenant. Ronin, Rivet et Omega se retournent quand leurs bulles passent de l'autre côté, pour ne jamais rien tenir devant elles.
 - **Langues** : français et anglais. Par défaut, il suit la langue de macOS (la première de la liste, ou celle choisie pour Bip seul dans Réglages Système › Langue et région › Applications) ; Réglages › Général pour en forcer une. Le changement est immédiat, bulles comprises : ce que fait chaque session, ce qu'elle attend, l'erreur sur laquelle elle s'est arrêtée, les boutons et les durées passent tout de suite dans la nouvelle langue (les mots de Claude, eux, restent tels quels).
 
+## Claude Duet
+
+Éteint au départ : **Réglages… › Claude › Suivre Claude Duet** (la ligne n'est là que si Duet est installé). Les tâches de Duet tournent chez Anthropic, aucun hook n'en dit rien : Bip lit donc sa fenêtre une fois par seconde (autorisation **Accessibilité**), sans rien y écrire. Il n'y clique que quand tu cliques.
+
+- Sa bulle « Claude Duet » a une vague violette à la place des trois points quand il travaille. Elle n'est pas comptée parmi les sessions Claude.
+- **Au travail** : son bouton Stop est là. **Il t'attend** : une tâche demande ta réponse, la bulle porte son nom. **Fini** : le bouton parti deux lectures de suite, sur la même conversation.
+- Quand Duet pose une question, sa carte montre la question et ses réponses (quatre au plus, 400 caractères au plus, sinon on répond dans Duet). Au clic, Bip relit la fenêtre et ne presse le bouton que si la même question y est toujours.
+- Limites : la fenêtre de Duet doit être ouverte (fermée, il n'y a rien à lire) ; Bip suit la conversation affichée ; « il t'attend » et le travail d'une tâche (elle n'a pas de bouton Stop) ne sont reconnus que si Duet est en anglais. Tout cela tient à l'interface de Duet, qu'une mise à jour peut changer (`Sources/DuetWatch.swift`).
+
 ## Connexion à Claude Code
 
 Bip réagit en direct à tes sessions Claude Code (onglet Code de l'app, terminal, VS Code) :
